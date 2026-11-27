@@ -66,24 +66,49 @@ the trigger. addr2line confirmed `__esp_system_init_fn_esp_timer_init_os` at esp
 - Static DRAM: BLE-only = 102,876 B; WiFi build = 121,860 B → **WiFi+coex adds ~18.5 KB static**.
 - Free internal DRAM at setup() start (BLE-only, booting) = ~125 KB, largest block ~108 KB. So total
   DRAM is NOT the limit — the constraint is the SMALLER early-boot heap pool when esp_timer runs.
-- **Ballast test**: adding 20 KB static BSS to the BLE-only build REPRODUCES the exact esp_timer crash.
-  => the crash IS generic-static-footprint-sensitive (not WiFi-specific) => **Option 1 WILL help**.
-- IN PROGRESS: bracketing the exact early-boot margin (0 KB boots, 20 KB crashes; testing 10 KB…).
-  This gives the shortfall = 18.5 KB − margin, i.e. how much Option 1/Option 2 must free.
+- **Ballast test (COMPLETE)**: static-BSS ballast in the BLE-only build — 0 KB boots, 5 KB boots,
+  8 KB boots, 10 KB CRASHES (FreeRTOS timer task OOM), 20 KB CRASHES (esp_timer OOM). So the crash IS
+  generic-static-footprint-sensitive (not WiFi-specific), and the **early-boot margin = 8–10 KB**.
+- **SHORTFALL = WiFi's 18.5 KB − ~9 KB margin ≈ 9–10 KB.** That is how much static must be freed (Opt 1)
+  or reclaimed (Opt 2) to make the WiFi build boot.
+- Largest contiguous internal block at setup = ~108 KB (plenty) — confirms it's an early-boot pool
+  timing issue, not total exhaustion.
 
-### TEMP measurement code on branch (NOT for commit — revert before merge)
-- `src/main.cpp`: a `SPAMMEAS` heap-probe printf after "Serial started", and a `#ifdef BALLAST_BYTES`
-  static ballast buffer + touch in setup(). Built with `-DBALLAST_BYTES=N`. Remove both before merge.
+### DATA-BACKED RECOMMENDATION (updated by the measurements — note this SHIFTED)
+The user leaned Option 2, but the numbers changed the picture, so flagging honestly:
+- **Shortfall is small (~9–10 KB).** Option 1 covers it trivially: converting just ProtoPirate
+  `loadStack_` (12 KB) from static to dynamic frees more than the whole shortfall; the big static
+  stacks total ~26 KB, far more than needed.
+- **Option 2's premise is weaker than I'd implied.** The statically-reserved BT memory is only ~7.4 KB
+  (measured: `_bt_data` 4.4 KB + `_bt_controller_bss` 2.9 KB) and sits in SRAM2 — it may not even be
+  the region that helps, and ~7 KB alone is LESS than the ~9–10 KB shortfall. Option 2's real lever is
+  shrinking WiFi's own static buffers (STATIC_RX_BUFFER_NUM=8), which needs a full lib rebuild (no
+  `custom_sdkconfig` for Arduino here) — large effort for what Option 1 does cheaply.
+- **So the data now favors Option 1.** Caveat (not yet proven): must confirm with **Test 3** — actually
+  convert the stack(s) to dynamic, rebuild WiFi-enabled, verify it BOOTS and all radios still work
+  (regression), and check the runtime-peak case (ProtoPirate decode WHILE WiFi spam) doesn't OOM.
+- NOT a final verdict until Test 3 passes. If Test 3 shows runtime-peak OOM, revisit Option 2.
 
-## NEXT STEPS
-1. Finish margin bracketing → exact shortfall KB.
-2. Test 3: implement Option 1 for real (convert ProtoPirate loadStack_ 12KB + CC1101 workerStack 6KB,
-   etc. to dynamic), rebuild WiFi-enabled, confirm BOOT + all radios still work (regression).
-3. Size Option 2: can WiFi-buffer config (STATIC_RX_BUFFER_NUM=8 → lower) + BT reconfig reclaim the
-   shortfall. Spike the lib build only if numbers justify.
-4. Give user a data-backed Option 1 vs 2 recommendation.
-5. Then: Flutter app UI (list editor + save/load + mode selector), once firmware foundation is done.
-6. Then Karma PoC → Karma; Popup Packs (verified payloads + iPhone X); full OTA + regression pass.
+### TEMP measurement code — REVERTED 2026-11-26
+The `SPAMMEAS` heap probe and `BALLAST_BYTES` ballast were reverted (`git checkout -- src/main.cpp`).
+Working tree is clean; `src/main.cpp` is back to the committed state (spam integration only). Findings
+above are preserved. The Crow (COM22) was reflashed with the clean BLE-only firmware (known-good).
+
+## NEXT STEPS (for the resuming session — start here)
+Margin bracketing is DONE (shortfall ~9–10 KB; data favors Option 1). Immediate next action:
+1. **Test 3 — confirm Option 1 end-to-end.** On `feature/spam-suite`, convert ProtoPirate `loadStack_`
+   (12 KB, > the whole shortfall) from a static xTaskCreateStatic buffer to dynamic `xTaskCreate`
+   (read how it's created first; keep the same stack size). Build with `-DSPAM_ENABLE_WIFI=1`, flash
+   COM22, confirm it BOOTS. Then REGRESSION: ProtoPirate decode, CC1101 record/replay, TPMS, nRF,
+   BLE app link — all still work. Also test runtime-peak (ProtoPirate decode WHILE WiFi spam running).
+2. If Test 3 passes → Option 1 is the answer; wire WiFi back on by default (or keep the flag + flip it),
+   verify BLE+WiFi+simultaneous broadcast end-to-end over the real firmware.
+3. If Test 3 shows runtime-peak OOM → reconsider Option 2 (WiFi static-buffer reduction via lib build).
+4. Then: Flutter app UI (list editor + save/load lists + WiFi/BLE/both selector), once fw foundation done.
+5. Then Karma PoC → Karma; Popup Packs (verified payloads + iPhone X); full OTA + regression pass.
+
+**This doc is the live handoff channel — keep it updated at every milestone** (user's instruction).
+Resume by reading this doc + the `sleazycrow-ble-spam.md` / `sleazycrow-wifi-ssid-spam.md` memory files.
 
 ## KEY RULES (standing)
 - No guessing/assumptions; verify on real hardware; real data only. (User reinforced repeatedly.)
