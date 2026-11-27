@@ -28,6 +28,7 @@ enum class NotificationType
     OtaEvent,
     SdrEvent,
     TpmsEvent,
+    SpamEvent,
     DeviceInfo,
     Unknown
 };
@@ -67,6 +68,8 @@ inline const String NotificationTypeToString(NotificationType v)
             return "VersionInfo";
         case NotificationType::NrfEvent:
             return "NrfEvent";
+        case NotificationType::SpamEvent:
+            return "SpamEvent";
         case NotificationType::OtaEvent:
             return "OtaEvent";
         case NotificationType::SdrEvent:
