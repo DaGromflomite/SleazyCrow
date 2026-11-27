@@ -15,6 +15,15 @@
 
 #include <Arduino.h>
 
+// WiFi SSID broadcast is a compile-time option. Linking the WiFi stack into the
+// full (DRAM-tight, BT-controller-pinned) firmware OOMs esp_timer at boot on the
+// ESP32-PICO-D4, so it is OFF by default while that is sorted. BLE name broadcast
+// works regardless. Enable with -DSPAM_ENABLE_WIFI=1 once the boot-memory issue
+// is resolved.
+#ifndef SPAM_ENABLE_WIFI
+#define SPAM_ENABLE_WIFI 0
+#endif
+
 class SpamModule {
 public:
     static constexpr int MAX_ENTRIES = 32;   // lines the user can broadcast

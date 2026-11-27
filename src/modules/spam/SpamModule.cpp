@@ -6,8 +6,10 @@
 #include "SpamModule.h"
 #include <NimBLEDevice.h>
 #include <esp_random.h>
+#if SPAM_ENABLE_WIFI
 #include <WiFi.h>
 #include <esp_wifi.h>
+#endif
 #include "esp_log.h"
 
 // ble_hs_id_set_rnd lives in host/ble_hs_id.h, not exposed to our include path.
@@ -87,6 +89,7 @@ void SpamModule::bleTask(void*) {
 }
 
 // ── WiFi SSID spam (AP-mode beacon injection, rotating BSSID) ─────────────────
+#if SPAM_ENABLE_WIFI
 static int buildBeacon(uint8_t* buf, const char* ssid, uint8_t ch, const uint8_t* bssid) {
     int n = 0;
     buf[n++] = 0x80; buf[n++] = 0x00; buf[n++] = 0x00; buf[n++] = 0x00;
@@ -136,6 +139,11 @@ void SpamModule::wifiTask(void*) {
     s_wifiTask = nullptr;
     vTaskDelete(nullptr);
 }
+#else  // SPAM_ENABLE_WIFI
+void SpamModule::wifiBringUp(uint8_t) {}
+void SpamModule::wifiTearDown() {}
+void SpamModule::wifiTask(void*) { s_wifiTask = nullptr; vTaskDelete(nullptr); }
+#endif // SPAM_ENABLE_WIFI
 
 // ── lifecycle ────────────────────────────────────────────────────────────────
 void SpamModule::bleAdvRestore() {
@@ -153,6 +161,13 @@ bool SpamModule::start(uint8_t modeMask, uint8_t channel) {
     if (s_running) stop();
     if (s_count == 0 || (modeMask & (MODE_BLE | MODE_WIFI)) == 0) return false;
     s_mode = modeMask & (MODE_BLE | MODE_WIFI);
+#if !SPAM_ENABLE_WIFI
+    if (s_mode & MODE_WIFI) {
+        ESP_LOGW(TAG, "WiFi broadcast requested but compiled out; running BLE only");
+        s_mode &= ~MODE_WIFI;
+    }
+    if (s_mode == 0) return false;   // WiFi-only request with WiFi disabled
+#endif
     s_channel = (channel >= 1 && channel <= 13) ? channel : 1;
     s_bleCycles = 0; s_wifiBeacons = 0;
     s_running = true;
