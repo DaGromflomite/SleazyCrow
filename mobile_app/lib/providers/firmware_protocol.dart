@@ -121,10 +121,11 @@ class FirmwareBinaryProtocol {
   static const int SPAM_MAX_ENTRIES = 32;   // firmware buffer cap, per list
   static const int SPAM_MAX_NAME_LEN = 32;  // bytes per entry (BLE name truncated to 29 on device)
 
-  // ── BLE pop-up Spam suite Commands (0x77-0x79) ──────────────
+  // ── BLE pop-up Spam suite Commands (0x77-0x7A) ──────────────
   static const int MSG_BLE_SPAM_START  = 0x77; // App → Device: [attack:1]
   static const int MSG_BLE_SPAM_STOP   = 0x78; // App → Device: stop
   static const int MSG_BLE_SPAM_STATUS = 0x79; // App → Device: request status
+  static const int MSG_BLE_SPAM_TUNE   = 0x7A; // App → Device: [iv][cast][variant][dwell][cooldown][burst][quiet]
   static const int MSG_BLE_SPAM_STATUS_NOTIFY = 0xDB; // Device → App: [running][attack][packets:4LE]
   // Attack selectors (wire value in the START payload)
   static const int BLE_SPAM_APPLE        = 0x01; // Sour Apple (Continuity popups)
@@ -133,6 +134,10 @@ class FirmwareBinaryProtocol {
   static const int BLE_SPAM_SWIFTPAIR    = 0x04; // Microsoft Swift Pair (Windows)
   static const int BLE_SPAM_SAMSUNG      = 0x05; // Samsung EasySetup (Galaxy)
   static const int BLE_SPAM_KITCHEN_SINK = 0x06; // All, interleaved
+  static const int BLE_SPAM_FASTPAIR_REAL  = 0x07; // Fast Pair stealth (fixed earbud cast)
+  static const int BLE_SPAM_FASTPAIR_ROLL  = 0x09; // Fast Pair rolling earbud
+  static const int BLE_SPAM_WATCH_ROLL     = 0x0A; // Universal watch cards, rolling
+  static const int BLE_SPAM_WATCH_FIXED    = 0x0B; // Universal watch cards, FIXED cast (long-run winner)
 
   // ── ProtoPirate Commands (0x60) ─────────────────────────────
   static const int MSG_PROTOPIRATE = 0x60;
@@ -1014,6 +1019,20 @@ class FirmwareBinaryProtocol {
   /// Start the BLE pop-up spam suite (0x77) with the given attack selector.
   static Uint8List createBleSpamStartCommand(int attack) {
     return _createEnhancedCommand(MSG_BLE_SPAM_START, Uint8List.fromList([attack & 0xFF]));
+  }
+
+  /// Tune the BLE spam suite (0x7A): [intervalMs][macHold/cast][appleVariant][dwellSec]
+  /// [cooldownSec][burstSec][quietSec]. 0 = leave unchanged (iv/cast/variant/dwell/cooldown);
+  /// burst/quiet set the duty-cycle pacing directly (0 burst = continuous). Used by the long-run
+  /// sustain mode to apply the equilibrium params (cast 3, dwell 4, cooldown 45, burst 50, quiet 30).
+  static Uint8List createBleSpamTuneCommand({
+    int intervalMs = 20, int cast = 3, int appleVariant = 0, int dwellSec = 4,
+    int cooldownSec = 45, int burstSec = 50, int quietSec = 30,
+  }) {
+    return _createEnhancedCommand(MSG_BLE_SPAM_TUNE, Uint8List.fromList([
+      intervalMs & 0xFF, cast & 0xFF, appleVariant & 0xFF, dwellSec & 0xFF,
+      cooldownSec & 0xFF, burstSec & 0xFF, quietSec & 0xFF,
+    ]));
   }
 
   /// Stop BLE pop-up spam (0x78).

@@ -8,6 +8,43 @@ Baseline: everything below is on top of the published **v1.2.0-beta** firmware +
 
 ---
 
+## BLE spam — long-run sustained Android flood: equilibrium found + watch cards + app button (2026-11-29)
+
+**Authorized security testing only.** The BLE pairing-popup flood now **sustains indefinitely**
+against Android's Fast Pair anti-spam filter, and the app has a push-to-start/stop long-run button.
+
+**The mechanism — duty-cycle pacing.** Android's FastPairCache spoofing detector is an *adaptive*
+per-phone rate/reputation accumulator: a continuous flood fires popups for ~60–90 s then gets
+locked out. New global pacing (`setPacing(burstSec,quietSec)`, `0x7A` bytes 6–7) advertises for
+`burst` then goes radio-silent for `quiet`, repeating — the pause lets the accumulator decay so it
+never trips.
+
+**Bench result (real Pixel, clean-reputation = fresh-victim phone):**
+| Mode | Config | Popups | Blocks | Window |
+|---|---|---|---|---|
+| **Watch fixed cast `0x0B`** | cast 3, 50 s on / 30 s off | **117 (7.8/min)** | **0** | 15 min |
+| Earbud fixed cast `0x07` | cast 3, 50 s on / 30 s off | 88 (5.5/min) | 0 | 15 min |
+
+Both are indefinite (zero blocks across 15 min, popups in every 30 s bucket). **Watch cards win**
+(~42 % higher rate). Caveat: "indefinite" is **per fresh phone**; an already-spammed phone's
+reputation stays elevated and trips ~6 min. Rotating modes (`0x09`/`0x0A`) trip fast (~35 s) —
+variety is the trigger, so the sustained path is a **fixed small cast + pacing**.
+
+**New firmware attacks:** `0x0A` rolling watch, `0x0B` **fixed watch cast** (universal Fast Pair
+watch models — TAG Heuer, TicWatch — that render on every GMS Android, not Samsung-only).
+`buildVirtualDevices()` is now pool-selectable (earbuds for `0x07`, watches for `0x0B`).
+
+**App:** BLE Spam tab gains a **"Long-run Android (sustained)"** card — Watch/Earbud choice +
+push-to-start/stop, wiring the bench-proven equilibrium params (`0x7A` tune then `0x77` start, Stop
+also resets pacing). Release APK built + installed + launch-verified on the Pixel.
+
+**Methodology note:** valid sustain measurement requires a *clean* FastPairCache per run (force-stop
+GMS) + reviving the Nearby scanner (BT toggle) + a warmup check — otherwise a dead scanner or
+inherited reputation gives false nulls / false short trips. Harnesses + logs in
+`tools/blespam-sustain/`.
+
+---
+
 ## BLE spam — Fast Pair rolling-identity sustained stealth (`0x09`) (2026-11-29)
 
 **Authorized security testing only.** Adds a new BLE pop-up attack, `ATTACK_FASTPAIR_ROLL`

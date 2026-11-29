@@ -394,6 +394,8 @@ class _BleSpamTab extends StatefulWidget {
 
 class _BleSpamTabState extends State<_BleSpamTab> {
   Timer? _poll;
+  // Long-run sustained mode: universal watch cards (higher rate) or earbuds, fixed cast + pacing.
+  int _longRunAttack = FirmwareBinaryProtocol.BLE_SPAM_WATCH_FIXED;
 
   static const _presets = [
     _SpamPreset('Sour Apple', 'iOS / macOS · AirPods + setup popups', Icons.apple, FirmwareBinaryProtocol.BLE_SPAM_APPLE),
@@ -436,6 +438,20 @@ class _BleSpamTabState extends State<_BleSpamTab> {
     await ble.startBleSpam(p.attack);
     _ensurePoll(ble);
   }
+
+  Future<void> _startLongRun(BleProvider ble) async {
+    if (!ble.isConnected) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Connect to the Crow first')));
+      return;
+    }
+    await ble.startLongRunSpam(_longRunAttack);
+    _ensurePoll(ble);
+  }
+
+  bool _isLongRun(int attack) =>
+      attack == FirmwareBinaryProtocol.BLE_SPAM_WATCH_FIXED ||
+      attack == FirmwareBinaryProtocol.BLE_SPAM_FASTPAIR_REAL;
 
   @override
   Widget build(BuildContext context) {
@@ -506,6 +522,62 @@ class _BleSpamTabState extends State<_BleSpamTab> {
               ),
             ),
             const SizedBox(height: 12),
+            // ── Long-run sustained Android flood (push-to-start / push-to-stop) ──
+            Container(
+              decoration: BoxDecoration(
+                color: AppColors.surfaceElevated,
+                border: Border.all(color: AppColors.primaryAccent.withValues(alpha: 0.5)),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(14, 12, 14, 6),
+                  child: Row(children: [
+                    Icon(Icons.all_inclusive, color: AppColors.primaryAccent, size: 18),
+                    SizedBox(width: 8),
+                    Text('Long-run Android (sustained)', style: TextStyle(color: AppColors.primaryAccent, fontWeight: FontWeight.bold, fontSize: 14)),
+                  ]),
+                ),
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(14, 0, 14, 8),
+                  child: Text('Paced pairing cards (50s on / 30s off) that keep popping without tripping Android’s spoofing filter — proven zero blocks for 15 min+ per phone.',
+                      style: TextStyle(color: AppColors.secondaryText, fontSize: 11.5, height: 1.3)),
+                ),
+                const Divider(color: AppColors.borderDefault, height: 1),
+                Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(children: [
+                    Row(children: [
+                      Expanded(child: _longRunChoice('Watch cards', '~7.8 popups/min', Icons.watch, FirmwareBinaryProtocol.BLE_SPAM_WATCH_FIXED, running)),
+                      const SizedBox(width: 8),
+                      Expanded(child: _longRunChoice('Earbuds', '~5.5 popups/min', Icons.headphones, FirmwareBinaryProtocol.BLE_SPAM_FASTPAIR_REAL, running)),
+                    ]),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: (running && _isLongRun(activeAttack))
+                          ? ElevatedButton.icon(
+                              onPressed: () => ble.stopBleSpam(),
+                              icon: const Icon(Icons.stop),
+                              label: const Text('Stop long-run'),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppColors.warning, foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(vertical: 13)),
+                            )
+                          : ElevatedButton.icon(
+                              onPressed: running ? null : () => _startLongRun(ble),
+                              icon: const Icon(Icons.play_arrow),
+                              label: Text(running ? 'Stop the current flood first' : 'Start long-run'),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppColors.primaryAccent, foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(vertical: 13)),
+                            ),
+                    ),
+                  ]),
+                ),
+              ]),
+            ),
+            const SizedBox(height: 12),
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
@@ -528,10 +600,43 @@ class _BleSpamTabState extends State<_BleSpamTab> {
   }
 
   static String _nameFor(int attack) {
+    if (attack == FirmwareBinaryProtocol.BLE_SPAM_WATCH_FIXED) return 'Long-run · Watch cards';
+    if (attack == FirmwareBinaryProtocol.BLE_SPAM_FASTPAIR_REAL) return 'Long-run · Earbuds';
+    if (attack == FirmwareBinaryProtocol.BLE_SPAM_WATCH_ROLL) return 'Watch (rolling)';
+    if (attack == FirmwareBinaryProtocol.BLE_SPAM_FASTPAIR_ROLL) return 'Fast Pair (rolling)';
     for (final p in _presets) {
       if (p.attack == attack) return p.name;
     }
     return 'BLE Spam';
+  }
+
+  Widget _longRunChoice(String title, String rate, IconData icon, int attack, bool running) {
+    final selected = _longRunAttack == attack;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: running ? null : () => setState(() => _longRunAttack = attack),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 10),
+          decoration: BoxDecoration(
+            color: selected ? AppColors.primaryAccent.withValues(alpha: 0.14) : AppColors.secondaryBackground,
+            border: Border.all(color: selected ? AppColors.primaryAccent : AppColors.borderDefault),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Icon(icon, size: 18, color: selected ? AppColors.primaryAccent : AppColors.goldAccent),
+              const SizedBox(width: 6),
+              if (selected) const Icon(Icons.check_circle, size: 14, color: AppColors.primaryAccent),
+            ]),
+            const SizedBox(height: 6),
+            Text(title, style: TextStyle(color: AppColors.primaryText, fontWeight: FontWeight.w600, fontSize: 13)),
+            Text(rate, style: const TextStyle(color: AppColors.secondaryText, fontSize: 10.5)),
+          ]),
+        ),
+      ),
+    );
   }
 
   Widget _presetCard(BleProvider ble, _SpamPreset p, bool active, bool anyRunning) {

