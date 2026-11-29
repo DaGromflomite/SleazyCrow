@@ -40,15 +40,25 @@ also resets pacing). Release APK built + installed + launch-verified on the Pixe
 
 **Self-exclusion (protect the Crow-linked phone):** the flood is non-connectable broadcast adv, so
 the radio cannot skip one phone — the operator's own Crow-linked Android gets the pop-ups too, and BT
-can't be turned off (that's the Crow link). Fix is receiver-side: Android's **"Scan for nearby
-devices"** (Fast Pair) is a separate toggle from the BT radio; off = no pop-ups, Crow link intact.
-Verified there is **no app-writable setting** for it in any namespace (`secure`/`global`/`system`) —
-it lives in the GMS Phenotype store — so silent auto-toggle is impossible on a stock phone. Instead
-the app one-taps the operator to it: a **"Protect this phone"** dialog on Start (deep-links to the
-*Devices* page via intent `com.google.android.gms.nearby.fastpair.SAVED_DEVICES_SETTING`, confirmed
-to open `DevicesListSilkActivity`; fallback `ACTION_BLUETOOTH_SETTINGS`) and a re-enable reminder on
-Stop. Native handler added to `MainActivity.kt` (`openFastPairSettings`). (Apple/iOS N/A — the Crow
-app can't run on iOS, so the control phone is never the Apple target.)
+can't be turned off (that's the Crow link). Fix is receiver-side and **bench-proven** on a real
+Pixel: the Fast Pair half-sheet is drawn by GMS as `HalfSheetActivity` (an overlay window, NOT a
+posted notification), and it is gated by the GMS **"Devices" notification category** (which holds
+**"Devices within reach"**). Three-phase test with clean reputation each phase: category ON →
+half-sheet visible (TicWatch card on screen), 5–7 half-sheet decisions; category **OFF → 0
+HalfSheetActivity windows across 10 samples, 0 decisions, phone clean** while the flood kept running;
+ON again → pops return (52 half-sheet windows / 10 samples). The flood is unaffected throughout.
+
+Delivery: a **"Protect this phone"** dialog on Start and a re-enable reminder on Stop, wired into
+**every Android flood** (`_isAndroidFlood`: Fast Pair `0x03`/`0x07`/`0x09`, watch `0x0A`/`0x0B`,
+Samsung `0x05`) — not just long-run. The **"Open notification settings"** button deep-links via
+`android.settings.APP_NOTIFICATION_SETTINGS` for `com.google.android.gms` (renders reliably from a
+third-party app). **Bug fixed:** the first attempt deep-linked to the GMS Fast-Pair settings activity
+(`...SAVED_DEVICES_SETTING` → `DevicesListSilkActivity`), which **opens a black window** when launched
+by a third-party app (it only renders inside Google-settings navigation) — replaced with the
+notification-settings route. Native `openFastPairSettings` in `MainActivity.kt` (uid fallback, then
+Bluetooth settings). (Apple/iOS N/A — the Crow app can't run on iOS, so the control phone is never
+the Apple target.) Verified end-to-end on the Pixel: Fast Pair card → dialog → button opens the GMS
+notifications page (no black window). Harness `tools/blespam-sustain/exclusion_test.py`.
 
 **Methodology note:** valid sustain measurement requires a *clean* FastPairCache per run (force-stop
 GMS) + reviving the Nearby scanner (BT toggle) + a warmup check — otherwise a dead scanner or

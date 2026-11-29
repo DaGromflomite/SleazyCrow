@@ -32,26 +32,27 @@ class MainActivity : FlutterActivity() {
                 when (call.method) {
                     "canInstall" -> result.success(canInstall())
                     "openFastPairSettings" -> {
-                        // Deep-link to the GMS "Devices" page that holds the
-                        // "Scan for nearby devices" toggle, so the operator can
-                        // turn Fast Pair pop-ups off on the Crow-linked phone
-                        // (and back on afterwards). Falls back to the system
-                        // Bluetooth settings if GMS isn't reachable.
-                        val opened = try {
-                            val fp = Intent("com.google.android.gms.nearby.fastpair.SAVED_DEVICES_SETTING")
-                            fp.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            startActivity(fp)
-                            true
-                        } catch (e: Exception) {
-                            try {
-                                val bt = Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
-                                bt.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                startActivity(bt)
-                                true
-                            } catch (e2: Exception) {
-                                false
-                            }
-                        }
+                        // Deep-link to Google Play services' notification settings,
+                        // where the operator turns the "Devices" category OFF (it
+                        // holds "Devices within reach" = the Fast Pair half-sheet).
+                        // Bench-proven: OFF stops the pop-ups on the Crow-linked
+                        // phone while the flood keeps running; ON brings them back.
+                        // We use this instead of the GMS Fast-Pair settings activity
+                        // because that activity opens a BLACK window when launched by
+                        // a third-party app (it only renders inside Google settings).
+                        // This notification page renders reliably from any app.
+                        // Fallbacks: generic app-notification settings, then Bluetooth.
+                        fun tryStart(i: Intent): Boolean = try {
+                            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); startActivity(i); true
+                        } catch (e: Exception) { false }
+                        val gms = "com.google.android.gms"
+                        val opened =
+                            tryStart(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, gms)) ||
+                            tryStart(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra("app_package", gms)
+                                .putExtra("app_uid", packageManager.getApplicationInfo(gms, 0).uid)) ||
+                            tryStart(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
                         result.success(opened)
                     }
                     "openInstallSettings" -> {

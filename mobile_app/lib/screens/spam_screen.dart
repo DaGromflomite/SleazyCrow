@@ -436,14 +436,33 @@ class _BleSpamTabState extends State<_BleSpamTab> {
         const SnackBar(content: Text('Connect to the Crow first')));
       return;
     }
+    // Android pairing floods also pop on the Crow-linked phone — offer to shield
+    // it first (Fast Pair, Samsung/Galaxy, etc.). iOS/Windows floods don't affect
+    // this Android phone, so no prompt there.
+    if (_isAndroidFlood(p.attack)) {
+      final proceed = await _showProtectThisPhoneDialog();
+      if (proceed != true) return;
+    }
     await ble.startBleSpam(p.attack);
     _ensurePoll(ble);
   }
 
-  // Platform channel shared with the in-app installer; also deep-links to the
-  // GMS "Scan for nearby devices" toggle so the operator can make the
-  // Crow-linked phone immune to its own flood (Android can't flip this toggle
-  // silently — it lives inside Google Play Services — so we one-tap the user to it).
+  /// Stop any flood; if it was an Android flood we shielded this phone for,
+  /// remind the operator to turn the "Devices" notification category back on.
+  Future<void> _stopSpam(BleProvider ble, int attack) async {
+    await ble.stopBleSpam();
+    if (!mounted) return;
+    if (_isAndroidFlood(attack)) await _showReenableDialog();
+  }
+
+  // Platform channel shared with the in-app installer; also deep-links to Google
+  // Play services' notification settings so the operator can make the Crow-linked
+  // phone immune to its own flood. BENCH-PROVEN: turning the GMS "Devices"
+  // notification category OFF (it holds "Devices within reach" = the Fast Pair
+  // half-sheet) stops the pop-ups on this phone while the flood keeps running;
+  // ON brings them back. Android gives no API to flip it silently, so we one-tap
+  // the operator to the page. (The GMS Fast-Pair settings activity itself opens a
+  // black window from a third-party app, so we deliberately avoid it.)
   static const MethodChannel _platform = MethodChannel('sleazycrow/installer');
 
   Future<void> _openFastPairSettings() async {
@@ -470,9 +489,10 @@ class _BleSpamTabState extends State<_BleSpamTab> {
     await _showReenableDialog();
   }
 
-  /// Pre-flight: this flood also pops on the phone running the Crow. Android
-  /// has no API to silently disable Fast Pair pop-ups, so we guide the operator
-  /// to the toggle (BT / the Crow link are unaffected). Returns true to start.
+  /// Pre-flight for any Android pairing flood: it also pops on the phone running
+  /// the Crow. Guide the operator to turn the GMS "Devices" notification category
+  /// off (BT / the Crow link are unaffected — only the pop-ups stop). Returns
+  /// true to start. Shown for Fast Pair, Samsung/Galaxy and Long-run alike.
   Future<bool?> _showProtectThisPhoneDialog() {
     return showDialog<bool>(
       context: context,
@@ -482,18 +502,20 @@ class _BleSpamTabState extends State<_BleSpamTab> {
         content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Text(
             'This flood also triggers pairing pop-ups on THIS phone — the one linked to the Crow.\n\n'
-            'Turn OFF "Scan for nearby devices" so your own phone stays clean. '
-            'Bluetooth and the Crow connection keep working — only Fast Pair pop-ups stop.',
+            'On the next screen, tap "Show unused categories" if needed, open "Devices", and turn '
+            'it OFF (that\'s "Devices within reach" / the Fast Pair pop-up). Your phone then stays '
+            'clean while the flood runs — Bluetooth and the Crow link keep working. Turn it back on '
+            'when you\'re done.',
             style: TextStyle(color: AppColors.secondaryText, fontSize: 13)),
           const SizedBox(height: 12),
           SizedBox(width: double.infinity, child: OutlinedButton.icon(
             onPressed: _openFastPairSettings,
             icon: const Icon(Icons.open_in_new, size: 18),
-            label: const Text('Open Fast Pair settings'),
+            label: const Text('Open notification settings'),
             style: OutlinedButton.styleFrom(foregroundColor: AppColors.primaryAccent),
           )),
           const SizedBox(height: 4),
-          const Text('(Devices → turn off "Scan for nearby devices", then come back.)',
+          const Text('(Google Play services → Devices → turn it off, then come back.)',
             style: TextStyle(color: AppColors.secondaryText, fontSize: 11, fontStyle: FontStyle.italic)),
         ]),
         actions: [
@@ -508,7 +530,7 @@ class _BleSpamTabState extends State<_BleSpamTab> {
     );
   }
 
-  /// After stop: remind the operator to switch Fast Pair back on for this phone.
+  /// After stop: remind the operator to switch the "Devices" category back on.
   Future<void> _showReenableDialog() {
     return showDialog<void>(
       context: context,
@@ -517,13 +539,13 @@ class _BleSpamTabState extends State<_BleSpamTab> {
         title: const Text('Flood stopped', style: TextStyle(color: AppColors.primaryAccent, fontWeight: FontWeight.bold)),
         content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Text(
-            'Re-enable "Scan for nearby devices" on this phone so your own Fast Pair pop-ups work again.',
+            'Turn the GMS "Devices" notification category back ON so your own pairing pop-ups work again.',
             style: TextStyle(color: AppColors.secondaryText, fontSize: 13)),
           const SizedBox(height: 12),
           SizedBox(width: double.infinity, child: OutlinedButton.icon(
             onPressed: _openFastPairSettings,
             icon: const Icon(Icons.open_in_new, size: 18),
-            label: const Text('Open Fast Pair settings'),
+            label: const Text('Open notification settings'),
             style: OutlinedButton.styleFrom(foregroundColor: AppColors.primaryAccent),
           )),
         ]),
@@ -534,6 +556,16 @@ class _BleSpamTabState extends State<_BleSpamTab> {
       ),
     );
   }
+
+  /// True for the Android pairing floods that pop on the operator's own phone
+  /// and therefore warrant the protect/re-enable prompts.
+  bool _isAndroidFlood(int attack) =>
+      attack == FirmwareBinaryProtocol.BLE_SPAM_FASTPAIR_REAL ||
+      attack == FirmwareBinaryProtocol.BLE_SPAM_FASTPAIR_ROLL ||
+      attack == FirmwareBinaryProtocol.BLE_SPAM_WATCH_ROLL ||
+      attack == FirmwareBinaryProtocol.BLE_SPAM_WATCH_FIXED ||
+      attack == FirmwareBinaryProtocol.BLE_SPAM_FASTPAIR ||
+      attack == FirmwareBinaryProtocol.BLE_SPAM_SAMSUNG;
 
   bool _isLongRun(int attack) =>
       attack == FirmwareBinaryProtocol.BLE_SPAM_WATCH_FIXED ||
@@ -573,7 +605,7 @@ class _BleSpamTabState extends State<_BleSpamTab> {
                     ]),
                   ),
                   TextButton.icon(
-                    onPressed: () => ble.stopBleSpam(),
+                    onPressed: () => _stopSpam(ble, activeAttack),
                     icon: const Icon(Icons.stop, color: Colors.white, size: 18),
                     label: const Text('Stop', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
                   ),
