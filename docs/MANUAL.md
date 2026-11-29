@@ -7,6 +7,8 @@ before. If you already know this stuff, skip ahead - but the extra detail is her
 You drive everything from the phone app (Android). The Crow is the little board that does
 the radio work; the app is the remote control and the screen.
 
+> **Need help or want to chat?** Join the Discord: 💬 [discord.gg/z2P2xnrpXE](https://discord.gg/z2P2xnrpXE)
+>
 > **Like the tool?** It's free and open source. If you'd like to support development:
 > ☕ [buymeacoffee.com/dagromflomite](https://buymeacoffee.com/dagromflomite)
 

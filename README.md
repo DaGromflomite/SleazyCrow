@@ -218,7 +218,11 @@ python tools/sleazy.py package --apk mobile_app/build/app/outputs/flutter-apk/ap
 
 Releases are built by GitHub Actions from a version tag; see [`RELEASING.md`](RELEASING.md).
 
-## Support
+## Community & support
+
+Join the Discord to get help, share captures and hear about new builds:
+
+💬 **[discord.gg/z2P2xnrpXE](https://discord.gg/z2P2xnrpXE)**
 
 Sleazy Crow is free and open source. If it's useful to you and you'd like to help keep the work going, you can buy me a coffee:
 
