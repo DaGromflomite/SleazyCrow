@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../providers/ble_provider.dart';
 import '../providers/firmware_protocol.dart';
@@ -439,14 +440,99 @@ class _BleSpamTabState extends State<_BleSpamTab> {
     _ensurePoll(ble);
   }
 
+  // Platform channel shared with the in-app installer; also deep-links to the
+  // GMS "Scan for nearby devices" toggle so the operator can make the
+  // Crow-linked phone immune to its own flood (Android can't flip this toggle
+  // silently — it lives inside Google Play Services — so we one-tap the user to it).
+  static const MethodChannel _platform = MethodChannel('sleazycrow/installer');
+
+  Future<void> _openFastPairSettings() async {
+    try {
+      await _platform.invokeMethod('openFastPairSettings');
+    } catch (_) {/* best-effort deep link; the dialog text still guides the user */}
+  }
+
   Future<void> _startLongRun(BleProvider ble) async {
     if (!ble.isConnected) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Connect to the Crow first')));
       return;
     }
+    final proceed = await _showProtectThisPhoneDialog();
+    if (proceed != true) return;
     await ble.startLongRunSpam(_longRunAttack);
     _ensurePoll(ble);
+  }
+
+  Future<void> _stopLongRun(BleProvider ble) async {
+    await ble.stopBleSpam();
+    if (!mounted) return;
+    await _showReenableDialog();
+  }
+
+  /// Pre-flight: this flood also pops on the phone running the Crow. Android
+  /// has no API to silently disable Fast Pair pop-ups, so we guide the operator
+  /// to the toggle (BT / the Crow link are unaffected). Returns true to start.
+  Future<bool?> _showProtectThisPhoneDialog() {
+    return showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.secondaryBackground,
+        title: const Text('Protect this phone', style: TextStyle(color: AppColors.primaryAccent, fontWeight: FontWeight.bold)),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text(
+            'This flood also triggers pairing pop-ups on THIS phone — the one linked to the Crow.\n\n'
+            'Turn OFF "Scan for nearby devices" so your own phone stays clean. '
+            'Bluetooth and the Crow connection keep working — only Fast Pair pop-ups stop.',
+            style: TextStyle(color: AppColors.secondaryText, fontSize: 13)),
+          const SizedBox(height: 12),
+          SizedBox(width: double.infinity, child: OutlinedButton.icon(
+            onPressed: _openFastPairSettings,
+            icon: const Icon(Icons.open_in_new, size: 18),
+            label: const Text('Open Fast Pair settings'),
+            style: OutlinedButton.styleFrom(foregroundColor: AppColors.primaryAccent),
+          )),
+          const SizedBox(height: 4),
+          const Text('(Devices → turn off "Scan for nearby devices", then come back.)',
+            style: TextStyle(color: AppColors.secondaryText, fontSize: 11, fontStyle: FontStyle.italic)),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel', style: TextStyle(color: AppColors.secondaryText))),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.primaryAccent, foregroundColor: Colors.white),
+            child: const Text('Start flood')),
+        ],
+      ),
+    );
+  }
+
+  /// After stop: remind the operator to switch Fast Pair back on for this phone.
+  Future<void> _showReenableDialog() {
+    return showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.secondaryBackground,
+        title: const Text('Flood stopped', style: TextStyle(color: AppColors.primaryAccent, fontWeight: FontWeight.bold)),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text(
+            'Re-enable "Scan for nearby devices" on this phone so your own Fast Pair pop-ups work again.',
+            style: TextStyle(color: AppColors.secondaryText, fontSize: 13)),
+          const SizedBox(height: 12),
+          SizedBox(width: double.infinity, child: OutlinedButton.icon(
+            onPressed: _openFastPairSettings,
+            icon: const Icon(Icons.open_in_new, size: 18),
+            label: const Text('Open Fast Pair settings'),
+            style: OutlinedButton.styleFrom(foregroundColor: AppColors.primaryAccent),
+          )),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx),
+            child: const Text('Done', style: TextStyle(color: AppColors.primaryAccent))),
+        ],
+      ),
+    );
   }
 
   bool _isLongRun(int attack) =>
@@ -557,7 +643,7 @@ class _BleSpamTabState extends State<_BleSpamTab> {
                       width: double.infinity,
                       child: (running && _isLongRun(activeAttack))
                           ? ElevatedButton.icon(
-                              onPressed: () => ble.stopBleSpam(),
+                              onPressed: () => _stopLongRun(ble),
                               icon: const Icon(Icons.stop),
                               label: const Text('Stop long-run'),
                               style: ElevatedButton.styleFrom(

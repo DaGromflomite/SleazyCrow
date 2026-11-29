@@ -38,6 +38,18 @@ watch models — TAG Heuer, TicWatch — that render on every GMS Android, not S
 push-to-start/stop, wiring the bench-proven equilibrium params (`0x7A` tune then `0x77` start, Stop
 also resets pacing). Release APK built + installed + launch-verified on the Pixel.
 
+**Self-exclusion (protect the Crow-linked phone):** the flood is non-connectable broadcast adv, so
+the radio cannot skip one phone — the operator's own Crow-linked Android gets the pop-ups too, and BT
+can't be turned off (that's the Crow link). Fix is receiver-side: Android's **"Scan for nearby
+devices"** (Fast Pair) is a separate toggle from the BT radio; off = no pop-ups, Crow link intact.
+Verified there is **no app-writable setting** for it in any namespace (`secure`/`global`/`system`) —
+it lives in the GMS Phenotype store — so silent auto-toggle is impossible on a stock phone. Instead
+the app one-taps the operator to it: a **"Protect this phone"** dialog on Start (deep-links to the
+*Devices* page via intent `com.google.android.gms.nearby.fastpair.SAVED_DEVICES_SETTING`, confirmed
+to open `DevicesListSilkActivity`; fallback `ACTION_BLUETOOTH_SETTINGS`) and a re-enable reminder on
+Stop. Native handler added to `MainActivity.kt` (`openFastPairSettings`). (Apple/iOS N/A — the Crow
+app can't run on iOS, so the control phone is never the Apple target.)
+
 **Methodology note:** valid sustain measurement requires a *clean* FastPairCache per run (force-stop
 GMS) + reviving the Nearby scanner (BT toggle) + a warmup check — otherwise a dead scanner or
 inherited reputation gives false nulls / false short trips. Harnesses + logs in

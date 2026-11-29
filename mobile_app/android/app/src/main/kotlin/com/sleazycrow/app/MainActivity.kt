@@ -31,6 +31,29 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "canInstall" -> result.success(canInstall())
+                    "openFastPairSettings" -> {
+                        // Deep-link to the GMS "Devices" page that holds the
+                        // "Scan for nearby devices" toggle, so the operator can
+                        // turn Fast Pair pop-ups off on the Crow-linked phone
+                        // (and back on afterwards). Falls back to the system
+                        // Bluetooth settings if GMS isn't reachable.
+                        val opened = try {
+                            val fp = Intent("com.google.android.gms.nearby.fastpair.SAVED_DEVICES_SETTING")
+                            fp.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            startActivity(fp)
+                            true
+                        } catch (e: Exception) {
+                            try {
+                                val bt = Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
+                                bt.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                startActivity(bt)
+                                true
+                            } catch (e2: Exception) {
+                                false
+                            }
+                        }
+                        result.success(opened)
+                    }
                     "openInstallSettings" -> {
                         try {
                             val intent = Intent(
