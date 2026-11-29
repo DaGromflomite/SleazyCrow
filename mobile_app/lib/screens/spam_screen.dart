@@ -471,6 +471,16 @@ class _BleSpamTabState extends State<_BleSpamTab> {
     } catch (_) {/* best-effort deep link; the dialog text still guides the user */}
   }
 
+  // Deep-link to the GMS App-info page (one tap to Force stop). Force-stopping
+  // GMS clears its per-device Fast Pair anti-spam reputation, so the operator's
+  // own repeatedly-tested phone starts popping again — bench-proven to restore
+  // pop-ups in ~15 s. An app can't force-stop GMS silently (system permission).
+  Future<void> _resetThisPhone() async {
+    try {
+      await _platform.invokeMethod('openGmsAppInfo');
+    } catch (_) {/* best-effort deep link; dialog text still guides the user */}
+  }
+
   Future<void> _startLongRun(BleProvider ble) async {
     if (!ble.isConnected) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -548,6 +558,24 @@ class _BleSpamTabState extends State<_BleSpamTab> {
             label: const Text('Open notification settings'),
             style: OutlinedButton.styleFrom(foregroundColor: AppColors.primaryAccent),
           )),
+          const Divider(height: 24, color: AppColors.divider),
+          const Text(
+            'Testing on THIS phone and the pop-ups stopped coming even with notifications on? '
+            'That\'s not a bug — Android builds a per-phone anti-spam cooldown after you\'ve '
+            'flooded the same phone a lot. (Every other phone nearby is unaffected.)\n\n'
+            'To make this phone pop again, force-stop Google Play services — that clears the '
+            'cooldown and pop-ups come back in a few seconds.',
+            style: TextStyle(color: AppColors.secondaryText, fontSize: 12)),
+          const SizedBox(height: 10),
+          SizedBox(width: double.infinity, child: OutlinedButton.icon(
+            onPressed: _resetThisPhone,
+            icon: const Icon(Icons.restart_alt, size: 18),
+            label: const Text('Reset this phone\'s pop-ups'),
+            style: OutlinedButton.styleFrom(foregroundColor: AppColors.cyanAccent),
+          )),
+          const SizedBox(height: 4),
+          const Text('(Opens Google Play services → tap "Force stop" → Confirm.)',
+            style: TextStyle(color: AppColors.secondaryText, fontSize: 11, fontStyle: FontStyle.italic)),
         ]),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx),

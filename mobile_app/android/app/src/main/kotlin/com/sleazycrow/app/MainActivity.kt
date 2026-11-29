@@ -55,6 +55,24 @@ class MainActivity : FlutterActivity() {
                             tryStart(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
                         result.success(opened)
                     }
+                    "openGmsAppInfo" -> {
+                        // Deep-link to Google Play services' App-info page, where
+                        // "Force stop" is one tap. Force-stopping GMS clears its
+                        // per-device Fast Pair anti-spam reputation (FastPairCache),
+                        // so the operator's OWN repeatedly-tested phone pops again.
+                        // Bench-proven: force-stop alone restores pop-ups (~15 s, GMS
+                        // + the Nearby scanner auto-revive). An app cannot force-stop
+                        // GMS itself (needs a system permission), so we one-tap the
+                        // operator to the button. Fallback: generic app settings.
+                        fun tryStart(i: Intent): Boolean = try {
+                            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); startActivity(i); true
+                        } catch (e: Exception) { false }
+                        val opened =
+                            tryStart(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.parse("package:com.google.android.gms"))) ||
+                            tryStart(Intent(Settings.ACTION_APPLICATION_SETTINGS))
+                        result.success(opened)
+                    }
                     "openInstallSettings" -> {
                         try {
                             val intent = Intent(

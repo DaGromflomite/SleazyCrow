@@ -60,6 +60,17 @@ Bluetooth settings). (Apple/iOS N/A — the Crow app can't run on iOS, so the co
 the Apple target.) Verified end-to-end on the Pixel: Fast Pair card → dialog → button opens the GMS
 notifications page (no black window). Harness `tools/blespam-sustain/exclusion_test.py`.
 
+**Per-phone cooldown reset ("looks broken" fix):** Android's per-device FastPairCache reputation
+means a repeatedly self-tested phone stops popping *even with notifications on* — not a bug, and no
+other phone is affected, but it looks broken to a non-reader. Bench-proven: flooding the operator's
+own phone saturates it (0 half-sheets with everything on), and **force-stopping GMS clears it → 40
+half-sheets in the next flood** (GMS + Nearby scanner auto-revive in ~15 s, no BT toggle needed). An
+app can't force-stop GMS (system perm), so the **"Flood stopped"** dialog now carries a **"Reset this
+phone's pop-ups"** button + plain-English explanation; it deep-links to `APPLICATION_DETAILS_SETTINGS`
+for `com.google.android.gms` (Force stop one tap away). Native `openGmsAppInfo` in `MainActivity.kt`.
+Verified end-to-end on the Pixel: Fast Pair → Start flood (JBL half-sheet popped) → Stop → "Flood
+stopped" dialog → Reset button → GMS App-info/Force-stop page.
+
 **Methodology note:** valid sustain measurement requires a *clean* FastPairCache per run (force-stop
 GMS) + reviving the Nearby scanner (BT toggle) + a warmup check — otherwise a dead scanner or
 inherited reputation gives false nulls / false short trips. Harnesses + logs in
