@@ -56,9 +56,13 @@ public:
                                     // per-ad cadence.
         ATTACK_FASTPAIR_WATCH=0x0A, // Same rolling scheduler as 0x09 but the pool is genuine Fast Pair
                                     // WATCH models (TAG Heuer, TicWatch) — UNIVERSAL cards that render
-                                    // on every GMS Android (not Samsung-only EasySetup). Watch pairing
-                                    // cards dwell longer on screen, so fewer re-ads are needed and the
-                                    // anti-spam rate filter trips slower. All watch cards rotate.
+                                    // on every GMS Android (not Samsung-only EasySetup). All watch
+                                    // cards rotate. NOTE: rotating variety trips the detector fast
+                                    // (~35s) — use 0x0B for a sustained watch flood.
+        ATTACK_FASTPAIR_WATCH_FIXED=0x0B, // FIXED small cast of universal Fast Pair watch cards (no
+                                    // rotation) — the sustain build. Pairs with duty-cycle pacing to
+                                    // keep watch cards coming in waves for minutes. Tests whether a
+                                    // watch card's longer on-screen dwell beats the earbud fixed cast.
     };
 
     /// Start the pop-up flood for the given attack. BLE-only; keeps the app link.
