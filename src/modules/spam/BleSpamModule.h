@@ -54,6 +54,11 @@ public:
                                     // tripping the clamp. macHold = cast size, dwellSec = identity
                                     // lifetime, cooldownSec = per-model re-show window, intervalMs =
                                     // per-ad cadence.
+        ATTACK_FASTPAIR_WATCH=0x0A, // Same rolling scheduler as 0x09 but the pool is genuine Fast Pair
+                                    // WATCH models (TAG Heuer, TicWatch) — UNIVERSAL cards that render
+                                    // on every GMS Android (not Samsung-only EasySetup). Watch pairing
+                                    // cards dwell longer on screen, so fewer re-ads are needed and the
+                                    // anti-spam rate filter trips slower. All watch cards rotate.
     };
 
     /// Start the pop-up flood for the given attack. BLE-only; keeps the app link.

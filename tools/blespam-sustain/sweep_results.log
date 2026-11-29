@@ -1,0 +1,10 @@
+
+===== SWEEP START 2026-11-29 08:54:49 =====
+
+[1/7] burst50/quiet30/cast2  (9min)  08:54:49
+  burst50/quiet30/cast2: pops=0 (0.0/min) blocks=0 first_pop=None -> NO BLOCKS (candidate)
+    popups/30s [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    blocks/30s [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  ...cooldown 120s (radio silent, reputation decay)...
+
+[2/7] burst50/quiet60/cast2  (9min)  09:06:05
