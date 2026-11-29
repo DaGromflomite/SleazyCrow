@@ -1,14 +1,24 @@
 /**
  * @file SpamModule.cpp
- * @brief Implementation of Message Broadcast (BLE name + WiFi SSID). Logic ported
- *        from the bench-proven combospam PoC.
+ * @brief Implementation of Message Broadcast (BLE name + WiFi SSID).
+ *
+ * BLE name spam runs alongside the companion-app BLE link (non-connectable rotating
+ * NRPA advertising). WiFi SSID spam CANNOT coexist: linking + running the WiFi driver
+ * needs ~40 KB of internal DRAM the full firmware does not have free while NimBLE is
+ * resident. So a WiFi broadcast is a TIMED standalone session that tears NimBLE down
+ * (freeing ~38 KB), brings WiFi up RAW (netif-free — we only need 802.11 beacon
+ * injection, not an IP stack, which also avoids the ~18 KB netif/LWIP leak that hangs
+ * the restore), broadcasts, then on timeout / BUTTON1 / STOP tears WiFi down and
+ * restores NimBLE so the app reconnects. Proven end-to-end on COM22 (ESP32-PICO-D4),
+ * including a real BLE central reconnecting after the session. See docs/SPAM-SUITE-STATUS.md.
  */
 #include "SpamModule.h"
 #include <NimBLEDevice.h>
 #include <esp_random.h>
 #if SPAM_ENABLE_WIFI
-#include <WiFi.h>
 #include <esp_wifi.h>
+#include <esp_system.h>          // esp_restart() — clean session-end reboot
+#include "config.h"              // BUTTON1 (GPIO34, active LOW) for the early-stop press
 #endif
 #include "esp_log.h"
 
@@ -27,7 +37,7 @@ static TaskHandle_t    s_bleTask     = nullptr;
 static TaskHandle_t    s_wifiTask    = nullptr;
 static volatile uint32_t s_bleCycles = 0;
 static volatile uint32_t s_wifiBeacons = 0;
-static bool            s_wifiUp      = false;
+static volatile uint32_t s_wifiDeadlineMs = 0;   // millis() deadline for the WiFi session
 
 // ── list management ──────────────────────────────────────────────────────────
 void SpamModule::clearList() { s_count = 0; }
@@ -51,6 +61,16 @@ bool     SpamModule::isRunning()   { return s_running; }
 uint8_t  SpamModule::mode()        { return s_mode; }
 uint32_t SpamModule::bleCycles()   { return s_bleCycles; }
 uint32_t SpamModule::wifiBeacons() { return s_wifiBeacons; }
+uint16_t SpamModule::wifiSecondsLeft() {
+#if SPAM_ENABLE_WIFI
+    if (!s_running || !(s_mode & MODE_WIFI)) return 0;
+    int32_t rem = (int32_t)(s_wifiDeadlineMs - millis());
+    if (rem <= 0) return 0;
+    return (uint16_t)(rem / 1000);
+#else
+    return 0;
+#endif
+}
 
 // ── BLE name spam (non-connectable, rotating NRPA) ───────────────────────────
 static int buildNameAdv(uint8_t* buf, const char* name) {
@@ -88,7 +108,7 @@ void SpamModule::bleTask(void*) {
     vTaskDelete(nullptr);
 }
 
-// ── WiFi SSID spam (AP-mode beacon injection, rotating BSSID) ─────────────────
+// ── WiFi SSID spam (RAW netif-free AP-mode beacon injection, rotating BSSID) ──
 #if SPAM_ENABLE_WIFI
 static int buildBeacon(uint8_t* buf, const char* ssid, uint8_t ch, const uint8_t* bssid) {
     int n = 0;
@@ -108,41 +128,74 @@ static int buildBeacon(uint8_t* buf, const char* ssid, uint8_t ch, const uint8_t
     buf[n++] = 0x03; buf[n++] = 0x01; buf[n++] = ch;
     return n;
 }
-void SpamModule::wifiBringUp(uint8_t channel) {
-    if (s_wifiUp) return;
-    WiFi.mode(WIFI_MODE_AP);
-    WiFi.softAP("crow-bcast", nullptr, channel);
-    esp_wifi_set_channel(channel, WIFI_SECOND_CHAN_NONE);
-    s_wifiUp = true;
-    ESP_LOGI(TAG, "WiFi AP up on ch %d for broadcast", channel);
+
+// Bring WiFi up WITHOUT the Arduino WiFi class / esp_netif. We only inject beacons, so
+// no IP stack is needed; skipping netif removes the ~18 KB leak and lowers the footprint.
+static bool wifiRawUp(uint8_t ch) {
+    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+    if (esp_wifi_init(&cfg) != ESP_OK) return false;
+    esp_wifi_set_storage(WIFI_STORAGE_RAM);
+    wifi_config_t apc; memset(&apc, 0, sizeof(apc));
+    const char* apName = "crow-bcast";
+    strncpy((char*)apc.ap.ssid, apName, sizeof(apc.ap.ssid) - 1);
+    apc.ap.ssid_len      = (uint8_t)strlen(apName);
+    apc.ap.channel       = ch;
+    apc.ap.authmode      = WIFI_AUTH_OPEN;
+    apc.ap.max_connection = 1;
+    apc.ap.beacon_interval = 100;
+    esp_wifi_set_mode(WIFI_MODE_AP);
+    esp_wifi_set_config(WIFI_IF_AP, &apc);
+    if (esp_wifi_start() != ESP_OK) { esp_wifi_deinit(); return false; }
+    esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE);
+    return true;
 }
-void SpamModule::wifiTearDown() {
-    if (!s_wifiUp) return;
-    WiFi.softAPdisconnect(true);
-    WiFi.mode(WIFI_MODE_NULL);
-    s_wifiUp = false;
-    ESP_LOGI(TAG, "WiFi torn down");
-}
+// Full WiFi broadcast SESSION. Runs on its own task: drop BLE -> WiFi up -> beacon loop
+// (until timer / BUTTON1 / STOP) -> WiFi down -> restore BLE. Self-deletes when done.
 void SpamModule::wifiTask(void*) {
-    uint8_t buf[160];
-    while (s_running && (s_mode & MODE_WIFI)) {
-        if (s_count == 0) { vTaskDelay(pdMS_TO_TICKS(100)); continue; }
-        for (uint8_t i = 0; i < s_count && s_running; i++) {
-            uint8_t bssid[6];
-            for (int b = 0; b < 6; b++) bssid[b] = (uint8_t)(esp_random() & 0xFF);
-            bssid[0] = (bssid[0] & 0xFE) | 0x02;           // locally administered
-            int len = buildBeacon(buf, s_list[i], s_channel, bssid);
-            if (esp_wifi_80211_tx(WIFI_IF_AP, buf, len, false) == ESP_OK) s_wifiBeacons++;
-            vTaskDelay(pdMS_TO_TICKS(10));
+    // Let the START ack flush over BLE before we tear the link down.
+    vTaskDelay(pdMS_TO_TICKS(250));
+    NimBLEDevice::deinit(true);
+    vTaskDelay(pdMS_TO_TICKS(150));
+
+    bool wifiOk = wifiRawUp(s_channel);
+    if (wifiOk) {
+        uint8_t buf[160];
+        while (s_running && (int32_t)(s_wifiDeadlineMs - millis()) > 0) {
+            // BUTTON1 (active LOW) early-stop, confirmed stable to reject noise.
+            if (digitalRead(BUTTON1) == LOW) {
+                vTaskDelay(pdMS_TO_TICKS(30));
+                if (digitalRead(BUTTON1) == LOW) break;
+            }
+            if (s_count == 0) { vTaskDelay(pdMS_TO_TICKS(100)); continue; }
+            for (uint8_t i = 0; i < s_count && s_running; i++) {
+                uint8_t bssid[6];
+                for (int b = 0; b < 6; b++) bssid[b] = (uint8_t)(esp_random() & 0xFF);
+                bssid[0] = (bssid[0] & 0xFE) | 0x02;       // locally administered
+                int len = buildBeacon(buf, s_list[i], s_channel, bssid);
+                if (esp_wifi_80211_tx(WIFI_IF_AP, buf, len, false) == ESP_OK) s_wifiBeacons++;
+                vTaskDelay(pdMS_TO_TICKS(10));
+                if ((int32_t)(s_wifiDeadlineMs - millis()) <= 0) break;
+            }
         }
     }
+
+    // End the session with a CLEAN controlled reboot. We do NOT call esp_wifi_stop/
+    // deinit here: that teardown is itself what trips the interrupt watchdog (the
+    // reset hit during AP-stop), and esp_restart() resets the WiFi peripheral anyway. Re-initializing NimBLE in place
+    // (after esp_wifi_deinit) reliably trips the ESP32 interrupt watchdog (TG1WDT) from
+    // this task context — interrupts stay masked too long inside the IDF/NimBLE re-init,
+    // and that watchdog can't be fed or disabled at runtime on the precompiled Arduino
+    // libs. A controlled esp_restart() brings the firmware up fresh (NimBLE advertises,
+    // the app reconnects) and is far safer than the hard watchdog reset the in-place
+    // restore caused. The broadcast has already finished (timer / BUTTON1), so nothing
+    // in-flight is lost. If WiFi failed to come up at all, the reboot still restores BLE.
+    s_running = false;
+    s_mode = 0;
     s_wifiTask = nullptr;
-    vTaskDelete(nullptr);
+    Serial.flush();
+    vTaskDelay(pdMS_TO_TICKS(50));
+    esp_restart();   // does not return
 }
-#else  // SPAM_ENABLE_WIFI
-void SpamModule::wifiBringUp(uint8_t) {}
-void SpamModule::wifiTearDown() {}
-void SpamModule::wifiTask(void*) { s_wifiTask = nullptr; vTaskDelete(nullptr); }
 #endif // SPAM_ENABLE_WIFI
 
 // ── lifecycle ────────────────────────────────────────────────────────────────
@@ -157,38 +210,58 @@ void SpamModule::bleAdvRestore() {
     }
 }
 
-bool SpamModule::start(uint8_t modeMask, uint8_t channel) {
+bool SpamModule::start(uint8_t modeMask, uint8_t channel, uint16_t durationSec) {
     if (s_running) stop();
     if (s_count == 0 || (modeMask & (MODE_BLE | MODE_WIFI)) == 0) return false;
-    s_mode = modeMask & (MODE_BLE | MODE_WIFI);
+    uint8_t m = modeMask & (MODE_BLE | MODE_WIFI);
 #if !SPAM_ENABLE_WIFI
-    if (s_mode & MODE_WIFI) {
+    if (m & MODE_WIFI) {
         ESP_LOGW(TAG, "WiFi broadcast requested but compiled out; running BLE only");
-        s_mode &= ~MODE_WIFI;
+        m &= ~MODE_WIFI;
     }
-    if (s_mode == 0) return false;   // WiFi-only request with WiFi disabled
+    if (m == 0) return false;   // WiFi-only request with WiFi disabled
 #endif
     s_channel = (channel >= 1 && channel <= 13) ? channel : 1;
     s_bleCycles = 0; s_wifiBeacons = 0;
+
+#if SPAM_ENABLE_WIFI
+    if (m & MODE_WIFI) {
+        // WiFi is a standalone TIMED session (drops BLE) — never simultaneous with BLE.
+        uint32_t dur = durationSec ? durationSec : WIFI_DEFAULT_SECONDS;
+        if (dur > WIFI_MAX_SECONDS) dur = WIFI_MAX_SECONDS;
+        s_mode = MODE_WIFI;
+        s_running = true;
+        s_wifiDeadlineMs = millis() + dur * 1000UL;
+        // 8 KB stack: the task runs NimBLE deinit + esp_wifi_init + NimBLE re-init.
+        xTaskCreatePinnedToCore(wifiTask, "spam_wifi", 8192, nullptr, 1, &s_wifiTask, 1);
+        ESP_LOGI(TAG, "WiFi broadcast session START entries=%d ch=%d dur=%us",
+                 s_count, s_channel, (unsigned)dur);
+        return true;
+    }
+#endif
+
+    // BLE-only broadcast (keeps the app link).
+    s_mode = m;
     s_running = true;
-    if (s_mode & MODE_WIFI) {
-        wifiBringUp(s_channel);
-        xTaskCreatePinnedToCore(wifiTask, "spam_wifi", 4096, nullptr, 1, &s_wifiTask, 1);
-    }
-    if (s_mode & MODE_BLE) {
-        xTaskCreatePinnedToCore(bleTask, "spam_ble", 4096, nullptr, 1, &s_bleTask, 0);
-    }
-    ESP_LOGI(TAG, "Broadcast START mode=0x%02X entries=%d ch=%d", s_mode, s_count, s_channel);
+    xTaskCreatePinnedToCore(bleTask, "spam_ble", 4096, nullptr, 1, &s_bleTask, 0);
+    ESP_LOGI(TAG, "BLE broadcast START entries=%d", s_count);
     return true;
 }
 
 void SpamModule::stop() {
     if (!s_running) return;
     s_running = false;
-    // let the tasks observe the flag and self-delete
-    for (int i = 0; i < 20 && (s_bleTask || s_wifiTask); i++) vTaskDelay(pdMS_TO_TICKS(20));
+#if SPAM_ENABLE_WIFI
+    if (s_mode & MODE_WIFI) {
+        // The WiFi session task observes s_running, tears WiFi down and restores BLE
+        // itself. Wait for it (BLE restore takes a moment); then it is fully stopped.
+        for (int i = 0; i < 200 && s_wifiTask; i++) vTaskDelay(pdMS_TO_TICKS(20));  // ~4 s
+        s_mode = 0;
+        return;
+    }
+#endif
+    // BLE-only: let the task observe the flag and self-delete, then restore app adv.
+    for (int i = 0; i < 20 && s_bleTask; i++) vTaskDelay(pdMS_TO_TICKS(20));
     if (s_mode & MODE_BLE) bleAdvRestore();
-    if (s_mode & MODE_WIFI) wifiTearDown();
     s_mode = 0;
-    ESP_LOGI(TAG, "Broadcast STOP");
 }

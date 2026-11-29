@@ -81,7 +81,11 @@ void BleAdapter::begin() {
     pServer = NimBLEDevice::createServer();
     ESP_LOGD(TAG, "NimBLE server created");
     
-    // Create callbacks with proper memory management
+    // Create callbacks with proper memory management. begin() can run again after a
+    // WiFi broadcast session tore NimBLE down (SpamModule), so free any previous
+    // callbacks first to avoid a per-restore leak.
+    if (serverCallbacks)         { delete serverCallbacks;         serverCallbacks = nullptr; }
+    if (characteristicCallbacks) { delete characteristicCallbacks; characteristicCallbacks = nullptr; }
     serverCallbacks = new ServerCallbacks(this);
     characteristicCallbacks = new CharacteristicCallbacks(this);
     

@@ -8,6 +8,47 @@ Baseline: everything below is on top of the published **v1.2.0-beta** firmware +
 
 ---
 
+## BLE spam — Fast Pair rolling-identity sustained stealth (`0x09`) (2026-11-29)
+
+**Authorized security testing only.** Adds a new BLE pop-up attack, `ATTACK_FASTPAIR_ROLL`
+(`0x09`), that **sustains** the proven Fast Pair anti-spoofing bypass instead of letting it burst
+and die. Purely additive — no existing attack path (`0x01`–`0x08`) changed; clean `esp32dev`
+build (RAM 27.7 %, Flash 60.3 %).
+
+**Problem it solves.** The fixed-cast stealth mode (`0x07`) is the measured-best bypass
+(3 devices, 4 s jittered dwell → ~9.8 pop-ups/min at 0 blocks), but once each of its models has
+fired, every model is on Google's per-model re-show cooldown (~30–45 s) and the rate collapses to
+that cache's ~10/min ceiling. You can't load more models to outrun it: the **distinct-model clamp
+sits between 4 and 5** (≤4 clean, 5 re-trips `detected spoofing`). Enough to sustain = too many to
+stay hidden.
+
+**How `0x09` works — the two limits run on different clocks.** The clamp keys on distinct models
+on stage *at once/recently*; the cooldown keys on *each model's own* last appearance. So the mode
+keeps a **small cast (≤4) stable identities on air** — each aired **byte-for-byte like `0x07`**
+(one fixed random-static address + one genuine registered Fast Pair model + jittered dwell + ±25 %
+cadence jitter, same `mkFastpairModel()` packet builder) — and the instant an identity has dwelled
+long enough to fire, it **retires**: a brand-new fixed address + a fresh genuine model (random from
+a ~44-model pool, excluding anything seen within `cooldownSec`) takes the slot. New faces arrive
+faster than any model's cooldown expires → always a fresh popup, never a clamp trip, no plateau.
+Initial cast lifetimes are staggered so retirements don't bunch.
+
+**Genuine model pool.** Starts with the five proven-genuine `FASTPAIR_REAL` ids (Bose NC 700, JBL
+Buds Pro / Live 300TWS / Flip 6, Pixel Buds) plus ~39 high-entropy premium registered ids from the
+public Fast Pair device list (Sony WH/WF, Razer, Soundcore, Jabra, B&O, Audio-Technica, Galaxy,
+Beats, …). The mode self-validates against the scanner-verified logcat harness — any id that never
+fires is a dud to prune.
+
+**Tuning (reuses `0x7A`, backward-compatible).** `macHold` = cast size (default 3, keep ≤4),
+`dwellSec` = identity lifetime (default 4 s), new optional 5th byte `cooldownSec` = per-model
+re-show window (default 45 s), `intervalMs` = per-ad cadence. New API:
+`BleSpamModule::setCooldownSec()` / `cooldownSec()`.
+
+**Still needs:** on-phone scanner-verified acceptance run (logcat half-sheet count vs. blocks over
+a sustained window, via `harnesses/android_stealth_test.py`) to confirm it beats the fixed-cast
+~10/min ceiling at 0 blocks — the firmware is the experiment; the phone is the gate.
+
+---
+
 ## ProtoPirate real-capture validation, upload-crash fix, app TX-capability sync (2026-11-21)
 
 **Authorized security testing only.** A full pass validating every shipped ProtoPirate

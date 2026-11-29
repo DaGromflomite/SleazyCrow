@@ -71,6 +71,36 @@ class TpmsProvider extends ChangeNotifier {
   TpmsProvider(this.ble) {
     _sub = ble.tpmsEvents.listen(_onEvent);
     _loadHistory();
+    // _demoSeed();  // enable only to regenerate promo screenshots
+  }
+
+  // DEMO-SEED for promo screenshots: fake a live TPMS sniff with a flagged follower.
+  void _demoSeed() {
+    active = true;
+    scanning = true;
+    packets = 482;
+    seen = 3;
+    peakActivity = 37;
+    activity = 21;
+    final now = DateTime.now();
+    _session[0x8F2A61C4] = TpmsSensor(0x8F2A61C4,
+        now.subtract(const Duration(minutes: 14)), now, -58,
+        pressureKpa: 230, temperatureC: 24, protocol: 1, tripsSeen: 4);
+    _session[0x1B77D903] = TpmsSensor(0x1B77D903,
+        now.subtract(const Duration(minutes: 6)), now, -71,
+        pressureKpa: 221, temperatureC: 22, protocol: 2, tripsSeen: 1);
+    _session[0x44C0E2F9] = TpmsSensor(0x44C0E2F9,
+        now.subtract(const Duration(minutes: 2)), now, -66,
+        pressureKpa: 238, temperatureC: 26, protocol: 0, tripsSeen: 2);
+    // Make the first sensor read as a follower (seen across 4 past sessions).
+    final nowMs = now.millisecondsSinceEpoch;
+    _history[0x8F2A61C4] = [
+      nowMs - const Duration(days: 3).inMilliseconds,
+      nowMs - const Duration(days: 2).inMilliseconds,
+      nowMs - const Duration(days: 1).inMilliseconds,
+      nowMs,
+    ];
+    _sightings[0x8F2A61C4] = [nowMs - 600000, nowMs - 120000, nowMs];
   }
 
   static const _prefsKey = 'tpms_history_v1';

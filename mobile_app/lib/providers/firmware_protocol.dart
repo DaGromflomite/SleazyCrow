@@ -109,6 +109,31 @@ class FirmwareBinaryProtocol {
   static const int MSG_TPMS_STATUS   = 0x72;
   static const int MSG_TPMS_SELFTEST = 0x73;
 
+  // ── Spam / Spoof Broadcast Commands (0x74-0x76) ─────────────
+  static const int MSG_SPAM_START   = 0x74; // App → Device: [mode][channel][durationSec:2LE][count] + count×[len][utf8]
+  static const int MSG_SPAM_STOP    = 0x75; // App → Device: stop broadcast
+  static const int MSG_SPAM_STATUS  = 0x76; // App → Device: request status
+  // Device → App notification id (0xDA; was 0xD8, which collided with MSG_TPMS_HIT):
+  static const int MSG_SPAM_STATUS_NOTIFY = 0xDA;
+  // Spam mode bits + cap
+  static const int SPAM_MODE_BLE   = 0x01;
+  static const int SPAM_MODE_WIFI  = 0x02;
+  static const int SPAM_MAX_ENTRIES = 32;   // firmware buffer cap, per list
+  static const int SPAM_MAX_NAME_LEN = 32;  // bytes per entry (BLE name truncated to 29 on device)
+
+  // ── BLE pop-up Spam suite Commands (0x77-0x79) ──────────────
+  static const int MSG_BLE_SPAM_START  = 0x77; // App → Device: [attack:1]
+  static const int MSG_BLE_SPAM_STOP   = 0x78; // App → Device: stop
+  static const int MSG_BLE_SPAM_STATUS = 0x79; // App → Device: request status
+  static const int MSG_BLE_SPAM_STATUS_NOTIFY = 0xDB; // Device → App: [running][attack][packets:4LE]
+  // Attack selectors (wire value in the START payload)
+  static const int BLE_SPAM_APPLE        = 0x01; // Sour Apple (Continuity popups)
+  static const int BLE_SPAM_APPLE_CRASH  = 0x02; // Bad Apple (iOS-17 crash)
+  static const int BLE_SPAM_FASTPAIR     = 0x03; // Google Fast Pair (Android)
+  static const int BLE_SPAM_SWIFTPAIR    = 0x04; // Microsoft Swift Pair (Windows)
+  static const int BLE_SPAM_SAMSUNG      = 0x05; // Samsung EasySetup (Galaxy)
+  static const int BLE_SPAM_KITCHEN_SINK = 0x06; // All, interleaved
+
   // ── ProtoPirate Commands (0x60) ─────────────────────────────
   static const int MSG_PROTOPIRATE = 0x60;
 
@@ -939,6 +964,66 @@ class FirmwareBinaryProtocol {
   /// Request TPMS sniffer status (0x72).
   static Uint8List createTpmsStatusCommand() {
     return _createEnhancedCommand(MSG_TPMS_STATUS, Uint8List(0));
+  }
+
+  // ── Spam / Spoof Broadcast (0x74-0x76) ──────────────────────
+  /// Build the SPAM_START payload: [mode][channel][durationSec:2LE][count] then
+  /// count×[len:1][utf8]. Entries are trimmed to SPAM_MAX_ENTRIES and each to
+  /// SPAM_MAX_NAME_LEN bytes. durationSec applies to Wi-Fi only (0 = firmware default);
+  /// BLE ignores it and runs until stop.
+  static Uint8List buildSpamStartPayload(int mode, int channel, int durationSec, List<String> entries) {
+    final list = entries.map((e) => e.trim()).where((e) => e.isNotEmpty).take(SPAM_MAX_ENTRIES).toList();
+    final b = BytesBuilder();
+    b.addByte(mode & 0xFF);
+    b.addByte(channel & 0xFF);
+    b.addByte(durationSec & 0xFF);
+    b.addByte((durationSec >> 8) & 0xFF);
+    b.addByte(list.length & 0xFF);
+    for (final e in list) {
+      var enc = utf8.encode(e);
+      if (enc.length > SPAM_MAX_NAME_LEN) enc = enc.sublist(0, SPAM_MAX_NAME_LEN);
+      b.addByte(enc.length);
+      b.add(enc);
+    }
+    return b.toBytes();
+  }
+
+  /// True when the whole START fits one BLE packet (messageType + payload ≤ MAX_CHUNK_SIZE).
+  /// The firmware also reassembles multi-chunk, but single-packet is what's hardware-proven.
+  static bool spamStartFitsOnePacket(int mode, int channel, int durationSec, List<String> entries) {
+    return 1 + buildSpamStartPayload(mode, channel, durationSec, entries).length <= MAX_CHUNK_SIZE;
+  }
+
+  /// Start broadcast (0x74). Returns null if the list would overflow a single packet.
+  static Uint8List? createSpamStartCommand(int mode, int channel, int durationSec, List<String> entries) {
+    final payload = buildSpamStartPayload(mode, channel, durationSec, entries);
+    if (1 + payload.length > MAX_CHUNK_SIZE) return null;
+    return _createEnhancedCommand(MSG_SPAM_START, payload);
+  }
+
+  /// Stop broadcast (0x75).
+  static Uint8List createSpamStopCommand() {
+    return _createEnhancedCommand(MSG_SPAM_STOP, Uint8List(0));
+  }
+
+  /// Request spam status (0x76); device replies with MSG_SPAM_STATUS_NOTIFY (0xDA).
+  static Uint8List createSpamStatusCommand() {
+    return _createEnhancedCommand(MSG_SPAM_STATUS, Uint8List(0));
+  }
+
+  /// Start the BLE pop-up spam suite (0x77) with the given attack selector.
+  static Uint8List createBleSpamStartCommand(int attack) {
+    return _createEnhancedCommand(MSG_BLE_SPAM_START, Uint8List.fromList([attack & 0xFF]));
+  }
+
+  /// Stop BLE pop-up spam (0x78).
+  static Uint8List createBleSpamStopCommand() {
+    return _createEnhancedCommand(MSG_BLE_SPAM_STOP, Uint8List(0));
+  }
+
+  /// Request BLE pop-up spam status (0x79); device replies with 0xDB.
+  static Uint8List createBleSpamStatusCommand() {
+    return _createEnhancedCommand(MSG_BLE_SPAM_STATUS, Uint8List(0));
   }
 
   /// Run the on-device TPMS decoder self-test (0x73). The Crow replies with a

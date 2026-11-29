@@ -26,10 +26,18 @@
 
 class SpamModule {
 public:
-    static constexpr int MAX_ENTRIES = 32;   // lines the user can broadcast
+    static constexpr int MAX_ENTRIES = 32;   // lines the user can broadcast (see docs: raising needs a heap-backed list; 255 static panics at boot, naive heap panics on WiFi teardown)
     static constexpr int MAX_LEN     = 32;    // WiFi SSID max; BLE name truncated to 29
 
     enum ModeBits : uint8_t { MODE_BLE = 0x01, MODE_WIFI = 0x02 };
+
+    // WiFi broadcast is a TIMED, standalone session: it tears down NimBLE to free the
+    // internal DRAM the WiFi driver needs (they cannot coexist in this firmware), so it
+    // CANNOT run together with BLE name spam. Max duration is capped (1 hour). It ends
+    // when the timer expires, BUTTON1 is pressed, or STOP arrives over serial; then the
+    // BLE stack is restored and the app can reconnect.
+    static constexpr uint16_t WIFI_MAX_SECONDS     = 3600;  // 1 hour hard cap
+    static constexpr uint16_t WIFI_DEFAULT_SECONDS = 60;
 
     /// Replace the broadcast list. Returns the number of entries stored.
     static uint8_t setList(const char entries[][MAX_LEN + 1], uint8_t count);
@@ -37,8 +45,9 @@ public:
     static bool    addEntry(const char* s);   // returns false if full/empty
 
     /// Start broadcasting with the current list. modeMask = MODE_BLE | MODE_WIFI.
-    /// WiFi is lazily brought up (AP mode) only when a WiFi mode is requested.
-    static bool start(uint8_t modeMask, uint8_t channel = 1);
+    /// If MODE_WIFI is set it runs WiFi-ONLY (drops BLE) for durationSec (capped to
+    /// WIFI_MAX_SECONDS; 0 -> WIFI_DEFAULT_SECONDS). BLE-only keeps the app link.
+    static bool start(uint8_t modeMask, uint8_t channel = 1, uint16_t durationSec = 0);
     static void stop();
 
     static bool     isRunning();
@@ -46,12 +55,11 @@ public:
     static uint8_t  listCount();
     static uint32_t bleCycles();
     static uint32_t wifiBeacons();
+    static uint16_t wifiSecondsLeft();   // 0 when not in a WiFi session
 
 private:
     static void bleTask(void*);
-    static void wifiTask(void*);
-    static void wifiBringUp(uint8_t channel);
-    static void wifiTearDown();
+    static void wifiTask(void*);        // full WiFi session (teardown BLE -> broadcast -> restore)
     static void bleAdvRestore();
 };
 

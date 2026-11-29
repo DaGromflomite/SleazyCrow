@@ -46,6 +46,11 @@ class BleProvider extends ChangeNotifier {
   Timer? _autoReconnectTimer;
   int _autoReconnectAttempts = 0;
   static const int _maxAutoReconnectAttempts = 12;
+  // Extended reconnect window for an INTENTIONAL WiFi broadcast: the Crow drops
+  // BLE and reboots after the chosen duration, so a fixed 12-try cap gives up long
+  // before it returns (the >5min reconnect cliff). While this deadline is in the
+  // future, auto-reconnect retries steadily instead of counting out.
+  DateTime? _reconnectUntil;
   // True while a connect/reconnect attempt is in flight. The attempt tears down
   // any stale link with device.disconnect(), which fires the connection-state
   // listener — without this guard the listener would schedule ANOTHER
@@ -311,6 +316,51 @@ class BleProvider extends ChangeNotifier {
     _initializeBle();
     _loadKnownDevice();
     _loadTempOffsetPref();
+    // _demoSeed();  // enable only to regenerate promo screenshots
+  }
+
+  // DEMO-SEED for promo screenshots (revert after). Fakes a connected, idle
+  // Crow with realistic data so feature screens look fully working.
+  void _demoSeed() {
+    isConnected = true;
+    cc1101Modules = [
+      {'id': 0, 'mode': 'idle'},
+      {'id': 1, 'mode': 'idle'},
+    ];
+    recordedRuntimeFiles = [
+      {'filename': 'm0_garage_433.sub', 'date': DateTime.now().toIso8601String(), 'type': 'recorded'},
+      {'filename': 'm0_gate_remote_433.sub', 'date': DateTime.now().subtract(const Duration(minutes: 4)).toIso8601String(), 'type': 'recorded'},
+      {'filename': 'm0_tesla_charge_315.sub', 'date': DateTime.now().subtract(const Duration(minutes: 12)).toIso8601String(), 'type': 'recorded'},
+      {'filename': 'm0_ceiling_fan_304.sub', 'date': DateTime.now().subtract(const Duration(minutes: 31)).toIso8601String(), 'type': 'recorded'},
+    ];
+    _ppResults.add(const ProtoPirateResult(
+      protocolName: 'Chrysler/FCA', data: 0x4725BF7912345678, data2: 0x1A2B,
+      serial: 0x4725BF79, button: 2, counter: 17, dataBits: 80,
+      encrypted: false, crcValid: true, canEmulate: true, frequency: 433.92,
+    ));
+    // NRF24 demo state
+    nrfPresent = true;
+    nrfInitialized = true;
+    nrfTargets = [
+      {'deviceType': 1, 'channel': 25, 'address': [0xAA, 0xBB, 0xCC, 0xDD, 0xEE]},
+      {'deviceType': 2, 'channel': 62, 'address': [0x11, 0x22, 0x33, 0x44, 0x55]},
+      {'deviceType': 1, 'channel': 40, 'address': [0xDE, 0xAD, 0xBE, 0xEF, 0x01]},
+    ];
+    for (int i = 0; i < nrfSpectrumLevels.length; i++) {
+      nrfSpectrumLevels[i] = (14 + (i % 7) * 4 +
+          ((i > 40 && i < 48) ? 62 : 0) +
+          ((i > 80 && i < 86) ? 44 : 0)).clamp(0, 120).toInt();
+    }
+    // Files (SD) demo listing
+    fileList = [
+      FileItem(name: 'subghz', type: 'directory', size: 0),
+      FileItem(name: 'nfc', type: 'directory', size: 0),
+      FileItem(name: 'protopirate', type: 'directory', size: 0),
+      FileItem(name: 'm0_garage_433.sub', type: 'file', size: 2184, dateCreated: DateTime.now()),
+      FileItem(name: 'm0_tesla_charge_315.sub', type: 'file', size: 1960, dateCreated: DateTime.now().subtract(const Duration(minutes: 12))),
+      FileItem(name: 'm0_gate_remote_433.sub', type: 'file', size: 2043, dateCreated: DateTime.now().subtract(const Duration(minutes: 28))),
+      FileItem(name: 'tpms_log.csv', type: 'file', size: 8452, dateCreated: DateTime.now().subtract(const Duration(hours: 1))),
+    ];
   }
 
   /// For unit tests: a provider that doesn't touch Bluetooth or storage.
@@ -846,7 +896,11 @@ class BleProvider extends ChangeNotifier {
   /// always tap Connect.
   void _scheduleAutoReconnect(BluetoothDevice device) {
     _autoReconnectTimer?.cancel();
-    if (_autoReconnectAttempts >= _maxAutoReconnectAttempts) {
+    // During an intentional WiFi broadcast the Crow is gone for the whole session;
+    // keep retrying until the window passes, ignoring the normal attempt cap.
+    final inWifiWindow =
+        _reconnectUntil != null && DateTime.now().isBefore(_reconnectUntil!);
+    if (!inWifiWindow && _autoReconnectAttempts >= _maxAutoReconnectAttempts) {
       _log('warn', 'Auto-reconnect gave up after $_autoReconnectAttempts tries');
       statusMessage = 'disconnected';
       notifyListeners();
@@ -855,7 +909,11 @@ class BleProvider extends ChangeNotifier {
     _autoReconnectAttempts++;
     statusMessage = 'reconnecting';
     notifyListeners();
-    final delay = Duration(milliseconds: 1500 + 300 * _autoReconnectAttempts);
+    // Normal drops back off (1.8s..5.1s). During a WiFi broadcast, retry at a
+    // steady ~5s so the attempts span the entire session and never run out.
+    final delay = inWifiWindow
+        ? const Duration(seconds: 5)
+        : Duration(milliseconds: 1500 + 300 * _autoReconnectAttempts);
     _autoReconnectTimer = Timer(delay, () async {
       if (isConnected || _userInitiatedDisconnect) return;
       // connectToDevice handles its own errors (it never throws), so check the
@@ -863,9 +921,10 @@ class BleProvider extends ChangeNotifier {
       await connectToDevice(device, background: true);
       if (isConnected) {
         _autoReconnectAttempts = 0; // recovered
+        _reconnectUntil = null; // drop the extended WiFi window
       } else {
         _log('warn', 'Auto-reconnect attempt $_autoReconnectAttempts failed; retrying');
-        _scheduleAutoReconnect(device); // keep trying (bounded)
+        _scheduleAutoReconnect(device); // keep trying
       }
     });
   }
@@ -893,6 +952,8 @@ class BleProvider extends ChangeNotifier {
     txCharacteristic = null;
     rxCharacteristic = null;
     isConnected = false;
+    spamRunning = false; // clear spam broadcast UI state (e.g. a WiFi session drops the BLE link)
+    bleSpamRunning = false; // clear pop-up spam UI state on disconnect
     statusMessage = 'disconnected'; // Key for localization
     lastCommandMessage = '';
     fileList.clear();
@@ -2117,6 +2178,28 @@ class BleProvider extends ChangeNotifier {
         case 'TpmsStatus':
           if (!_tpmsController.isClosed) {
             _tpmsController.add({'type': type, 'data': data['data']});
+          }
+          break;
+        // ── Spam / spoof broadcast status ──
+        case 'SpamStatus':
+          final sd = data['data'] as Map?;
+          if (sd != null) {
+            spamRunning = sd['running'] == true;
+            spamMode = sd['mode'] ?? 0;
+            spamCount = sd['count'] ?? 0;
+            spamBleCycles = sd['bleCycles'] ?? 0;
+            spamWifiBeacons = sd['wifiBeacons'] ?? 0;
+            notifyListeners();
+          }
+          break;
+        // ── BLE pop-up spam suite status ──
+        case 'BleSpamStatus':
+          final sd = data['data'] as Map?;
+          if (sd != null) {
+            bleSpamRunning = sd['running'] == true;
+            bleSpamAttack = sd['attack'] ?? 0;
+            bleSpamPackets = sd['packets'] ?? 0;
+            notifyListeners();
           }
           break;
         // ── NRF24 notifications ──
@@ -4496,6 +4579,91 @@ class BleProvider extends ChangeNotifier {
   /// Run the Crow's TPMS decoder self-test; it emits a decoded demo sensor hit.
   Future<void> runTpmsSelfTest() async {
     await sendBinaryCommand(FirmwareBinaryProtocol.createTpmsSelfTestCommand());
+  }
+
+  // ── Spam / spoof broadcast (BLE device names / WiFi SSIDs) ───
+  // One shared list (≤32 entries) broadcast as either BLE names OR WiFi SSIDs
+  // (not both at once). Status arrives as MSG_SPAM_STATUS_NOTIFY (0xDA).
+  bool spamRunning = false;
+  int spamMode = 0;        // bit0 = BLE, bit1 = WiFi
+  int spamCount = 0;       // entries currently loaded on the device
+  int spamBleCycles = 0;   // BLE advertise cycles this session
+  int spamWifiBeacons = 0; // WiFi beacons sent this session
+
+  /// Broadcast [entries] as BLE names (wifi=false) or WiFi SSIDs (wifi=true).
+  /// WiFi is timed ([durationSec], device-capped to 3600; 0 = device default) and drops
+  /// BLE until it ends in a clean reboot; BLE runs until [stopSpam]. Returns false if the
+  /// list is empty or too large for a single BLE packet.
+  Future<bool> startSpam({
+    required List<String> entries,
+    required bool wifi,
+    int channel = 1,
+    int durationSec = 0,
+  }) async {
+    if (entries.where((e) => e.trim().isNotEmpty).isEmpty) return false;
+    final mode = wifi
+        ? FirmwareBinaryProtocol.SPAM_MODE_WIFI
+        : FirmwareBinaryProtocol.SPAM_MODE_BLE;
+    final cmd = FirmwareBinaryProtocol.createSpamStartCommand(
+        mode, channel, durationSec, entries);
+    if (cmd == null) return false; // would overflow one packet
+    await sendBinaryCommand(cmd);
+    if (wifi) {
+      // WiFi drops BLE and ends in a reboot — no live link to track. Size the
+      // auto-reconnect window to the whole session (+buffer) so the phone keeps
+      // trying until the Crow returns and reconnects on its own.
+      final windowSec = (durationSec > 0 ? durationSec : 60) + 150;
+      _reconnectUntil = DateTime.now().add(Duration(seconds: windowSec));
+    } else {
+      // BLE keeps the app link, so we can poll + show live status.
+      spamRunning = true;
+      spamMode = mode;
+      notifyListeners();
+    }
+    return true;
+  }
+
+  /// Stop the current broadcast (0x75). (A WiFi session also self-stops on its timer.)
+  Future<void> stopSpam() async {
+    await sendBinaryCommand(FirmwareBinaryProtocol.createSpamStopCommand());
+    spamRunning = false; // optimistic: the device stops immediately on 0x75
+    notifyListeners();
+  }
+
+  /// Ask the Crow for current spam status (replies via 0xDA → spam* fields).
+  Future<void> requestSpamStatus() async {
+    await sendBinaryCommand(FirmwareBinaryProtocol.createSpamStatusCommand());
+  }
+
+  // ── BLE pop-up spam suite (Apple / Fast Pair / Swift Pair / Samsung) ──
+  // BLE-only pairing-popup flood; keeps the app link. Status via 0xDB.
+  bool bleSpamRunning = false;
+  int bleSpamAttack = 0;    // BLE_SPAM_* selector currently running
+  int bleSpamPackets = 0;   // advertisements emitted this session
+
+  /// Start the pop-up flood for [attack] (a FirmwareBinaryProtocol.BLE_SPAM_* value).
+  /// BLE-only; coexists with the app link. Stops any name/SSID broadcast first.
+  Future<bool> startBleSpam(int attack) async {
+    await sendBinaryCommand(FirmwareBinaryProtocol.createBleSpamStartCommand(attack));
+    bleSpamRunning = true;
+    bleSpamAttack = attack;
+    // name/SSID broadcast and the popup flood share the radio — the firmware stops
+    // the former; reflect that in the UI.
+    spamRunning = false;
+    notifyListeners();
+    return true;
+  }
+
+  /// Stop the pop-up flood (0x78).
+  Future<void> stopBleSpam() async {
+    await sendBinaryCommand(FirmwareBinaryProtocol.createBleSpamStopCommand());
+    bleSpamRunning = false; // optimistic: the device stops immediately
+    notifyListeners();
+  }
+
+  /// Ask the Crow for current BLE pop-up spam status (replies via 0xDB).
+  Future<void> requestBleSpamStatus() async {
+    await sendBinaryCommand(FirmwareBinaryProtocol.createBleSpamStatusCommand());
   }
 
   /// Send updated settings to the device (0xC1).

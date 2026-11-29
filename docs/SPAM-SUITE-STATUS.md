@@ -1,10 +1,63 @@
 # Spam Suite — Build Status & Handoff (Message Broadcast / Karma / Popup Packs)
 
-**Durable record — last updated 2026-11-26.** Branch: `feature/spam-suite` (off `dev` @ c6da10e).
+**Durable record — last updated 2026-11-27.** Branch: `feature/spam-suite` (off `dev` @ c6da10e).
 `dev`/`main` are FROZEN at the shipped firmware (v2.3.5-beta). Commit locally only; do NOT publish
 without the user's explicit word. Test Crow = **COM22** (ESP32-PICO-D4 v1.1), dedicated/sacrificial.
 User's other Crow stays on the last release as reference. No ship rush; full OTA + regression of
 EVERYTHING before shipping.
+
+## CURRENT STATE (2026-11-27) — Message Broadcast B+A IMPLEMENTED; WiFi ends with a CLEAN REBOOT
+WiFi SSID broadcast is implemented as a **timed standalone session** (user's spec: timed-only, max
+1 hour, BUTTON1 early-stop). Design settled + proven on COM22:
+- **WiFi mode drops BLE by necessity** (frees ~38 KB internal for the WiFi driver — they can't coexist
+  in this firmware). Raw netif-free `esp_wifi_init` (no Arduino WiFi class — avoids an ~18 KB netif
+  leak). Beacons via `esp_wifi_80211_tx`, rotating BSSID, from a dedicated `spam_wifi` task.
+- **SESSION END = CLEAN CONTROLLED REBOOT (`esp_restart`), not an in-place restore.** WHY: re-initing
+  NimBLE in place after `esp_wifi_deinit` reliably trips the ESP32 **interrupt watchdog** (TG1 → reset
+  `rst:0x8 TG1WDT_SYS_RESET`) from the task context — interrupts stay masked too long inside the IDF/
+  NimBLE teardown, and that watchdog CANNOT be fed or disabled at runtime on the precompiled Arduino
+  libs (`disableCore1WDT` is the *task* WDT, doesn't help). The 0x09 probe surviving an in-place restore
+  was marginal/luck, NOT reliable; every integrated session (even 3 s) rebooted via watchdog. So on
+  timer / BUTTON1 (GPIO34) / serial STOP the session does `esp_restart()` → fresh boot (`rst:0xc
+  SW_CPU_RESET`), NimBLE advertises, app reconnects (~2-3 s). To the app it's the same disconnect→
+  reconnect; the broadcast has already finished so nothing in-flight is lost. **This is a UX change from
+  "seamless": WiFi broadcast ends with a clean ~2-3 s reboot. Flagged for the user.**
+- **Simultaneous BLE+WiFi dropped — infeasible (measured).** **BLE-only broadcast unchanged** (keeps
+  app link, app-controlled stop).
+- **RECONNECT CAMPAIGN — 30/30 PERFECT (2026-11-28, unattended, elevated self-healing harness).** 6 sweeps
+  × 1/5/10/30/60 min = 30 stages via real 0x74 WiFi path + real BLE reconnect each stage. **30/30 ok, 30/30
+  reconnect — ALL single-attempt, 0 wedges, all clean reboots, no panics.** Reconnect avg 5.9 s (min 2.0,
+  max 10.4); 60-min stages 2.1–7.3 s even after a full hour. Proof phase with an INJECTED USB drop
+  auto-recovered. Drop→clean-reboot→reconnect is proven rock-solid. Harness: `scratchpad/reliability_supervisor.py`
+  (+`stage_worker.py`, `START_CROW_TEST_ADMIN.cmd`): subprocess-per-stage, wall-clock watchdog, heartbeat,
+  auto CH340 re-enumeration on USB wedge. Root cause of the earlier ~7 h silent hang: USB selective-suspend
+  dropped the CH340 mid-broadcast and wedged pyserial — now disabled (admin, persistent).
+- **SSID/name cap STAYS at 32.** Raising `MAX_ENTRIES` to 255 → CONFIRMED boot-OOM on hardware
+  (`assert failed: vApplicationGetTimerTaskMemory port_common.c:97`, timer-task stack malloc NULL): +7.3 KB
+  static BSS exhausts internal DRAM at boot. Reverted to 32 (known-good, matches the 30/30 firmware). Bigger
+  cap requires **lazy heap allocation** (alloc list on spam start, not static) — deferred as the clean next step.
+- **RELIABILITY — FULL SOAK SWEEP PASSED (2026-11-27, unattended, real 0x74 path + real BLE reconnect):**
+  BLE drop→reconnect 25/25 (heap flat, zero leak). Timed WiFi-broadcast soak at every planned interval,
+  abort-on-first-failure, ntfy per stage — **1/5/10/30/60 min ALL PASS, 5/5**:
+  | stage | peak beacons | clean_reset | bad_reset | reconnect | heap0→heap1 | in-session heap floor |
+  |-------|-------------|-------------|-----------|-----------|-------------|-----------------------|
+  | 1 min | 2,975       | True        | None      | OK        | 19052→19052 | 7500 |
+  | 5 min | 28,044      | True        | None      | OK        | 19052→19052 | 7500 |
+  | 10 min| 59,369      | True        | None      | OK        | 19052→19200 | 7492 |
+  | 30 min| 178,434     | True        | None      | OK        | 19056→19052 | 7148 |
+  | 60 min| 357,036     | True        | None      | OK        | 19052→19200 | 7492 |
+  In-session heap floor is **steady across the full hour (~7.5KB, no downward trend) = no slow leak during
+  broadcast**; post-session heap returns to baseline. Every session ended with a CLEAN `rst:0xc
+  SW_CPU_RESET` (no TG1WDT/panic) and a real BLE central reconnected.
+  NOTE: the 25/25 "seamless" claim was wrong — those were clean-enough reconnects that MASKED a reboot
+  (a reboot also re-advertises). The soak (checking beacons-after + reset reason) is what caught it.
+  Lesson: a reconnect test alone can't tell restore from reboot.
+- Code (uncommitted on branch): `SpamModule.{h,cpp}` (WiFi session + esp_restart end), `SpamCommands.h`
+  (0x74 `[mode][channel][durationSec:2LE][count]...`), `BleAdapter.cpp` (begin() frees old callbacks —
+  now only used at boot, harmless), `ProtoPirateModule.{h,cpp}` (Option-1 dynamic load stack).
+  **Temp `0x08` heap probe REVERTED from `main.cpp` (2026-11-27); COM22 reflashed with the clean build
+  (WiFi-enabled, matches source) and smoke-tested: ping OK, 0x08 gone, WiFi session → clean rst:0xc,
+  responsive after.** Source and the flashed binary now match.
 
 ## The feature (user-approved next update) — three functions, build IN ORDER
 1. **Message Broadcast** (headline, Type A): user types a line-by-line list; it broadcasts as **BLE
@@ -94,18 +147,125 @@ The `SPAMMEAS` heap probe and `BALLAST_BYTES` ballast were reverted (`git checko
 Working tree is clean; `src/main.cpp` is back to the committed state (spam integration only). Findings
 above are preserved. The Crow (COM22) was reflashed with the clean BLE-only firmware (known-good).
 
+## TEST 3 RESULTS (2026-11-26) — Option 1 fixes BOOT but WiFi can't start at RUNTIME
+Implemented Option 1: ProtoPirate `loadStack_` (12 KB) + `loadTcb_` converted from static
+`xTaskCreateStaticPinnedToCore` to dynamic `xTaskCreatePinnedToCore` (same 12 KB stack, now heap,
+reserved only while a load runs; task self-deletes, `loadBusy_` guards re-entry). Files:
+`ProtoPirateModule.{h,cpp}` (uncommitted on branch). Built `-DSPAM_ENABLE_WIFI=1`, flashed COM22.
+
+**What PASSED:**
+- **Boot OOM FIXED.** Static RAM 121,860 → **109,220 B** (the ~12 KB came back). WiFi-enabled full
+  firmware **BOOTS clean**, no `esp_timer` OOM, no boot-loop (repeated reset captures). ✅
+- Serial alive (ping 0x01→0xF2), spam command path works over serial on the WiFi build.
+- **BLE-only broadcast works**: `bleCycles` climbs ~15/s (0→19→33→48→63 over 4 s), STOP returns run=0. ✅
+
+**What FAILED (the blocker, reproduced + measured, NOT a guess):**
+- **WiFi broadcast does NOT transmit.** WiFi-only and BOTH modes: `running=1` but `wifiBeacons`
+  stays **0**. In BOTH mode `bleCycles` is also 0 (WiFi bring-up disrupts BLE adv too).
+- Serial (ESP_LOGE) shows the cause: `wifi:create wifi task: failed to create queue` +
+  `wifi_init: Failed to deinit Wi-Fi driver (0x3001 = ESP_ERR_WIFI_NOT_INIT)`. **Runtime OOM** —
+  the WiFi driver can't allocate its task queue. `wifiBringUp()` swallowed the failure (no return
+  checks), so it falsely reported running=1.
+- **MEASURED heap at WiFi bring-up (Serial.printf probe, reverted):** free INTERNAL (DMA-capable)
+  DRAM = **15,584 B**, largest internal block = **13,812 B**. `WiFi.mode(AP)` grabbed ~12.7 KB then
+  failed; left internal_free=2,892 B. **Default WiFi needs ~30–50 KB internal → shortfall is tens
+  of KB, a RUNTIME constraint, not the ~10 KB boot one.** Device survives (ping F2 before+after).
+- DIAGNOSTIC NOTE: precompiled libs gate `CONFIG_LOG_DEFAULT_LEVEL` at ERROR, so firmware
+  `ESP_LOGW`/`ESP_LOGI` are compiled out (only `ESP_LOGE` prints). Use `Serial.printf` for probes.
+
+### NimBLE-TEARDOWN FEASIBILITY PROBE (2026-11-26) — Direction B PROVEN on hardware
+Temp raw serial cmd 0x09 (reverted): measure internal DRAM → `NimBLEDevice::deinit(true)` → remeasure
+→ `WiFi.mode(AP)`+`softAP` → one raw `esp_wifi_80211_tx` beacon. Result on COM22:
+```
+TD pre:         internal=15,640  largest=13,812   (BLE up — WiFi can't fit)
+TD post-BLEoff: internal=54,248  largest=22,516   (NimBLE teardown freed ~38.6 KB internal)
+TD wifi.mode=1  softAP=1         internal=2,192   (WiFi came UP — default config ate ~52 KB)
+TD beacon tx=0x0 (ESP_OK)                          (beacon actually TRANSMITTED)
+```
+**CONCLUSIONS (hardware-proven, not guesses):**
+- **WiFi broadcast IS achievable by tearing down NimBLE first.** Freeing BLE's ~38.6 KB internal lets
+  WiFi init and TX a real beacon. This DROPS the app BLE link while broadcasting (matches the original
+  single-radio "run standalone" design note).
+- **Simultaneous BLE+WiFi is NOT feasible** in this firmware: default WiFi needs ~52 KB internal; only
+  ~15.5 KB is free with BLE resident. The PoC's "both radios at once" novelty does NOT survive the full
+  firmware. → Remove simultaneous (BOTH) mode from scope, or gate it off.
+- **Default WiFi leaves only 2,192 B internal** — LESS than the 4 KB the beacon `wifiTask` stack needs,
+  so Direction B needs **lean WiFi init (Direction A) too**, or the beacon must run off an existing task.
+  Clean answer = **B + A combined**.
+
+### BLE-RESTORE CYCLE — FULLY PROVEN ON HARDWARE (2026-11-26, real BLE central)
+Front-loaded the riskiest piece (does BLE come back after WiFi?). Temp cmd 0x09 (reverted) ran the
+WHOLE cycle; a PC BLE central (bleak) was connected throughout to prove real reconnect.
+- **First attempt FAILED** with Arduino `WiFi.mode(AP)/softAP`: after `WiFi.mode(WIFI_OFF)` only
+  ~35.6 KB internal came back (not 54 KB) — the Arduino WiFi stack leaks ~18 KB of `esp_netif`/event-
+  loop/LWIP that `WIFI_OFF` doesn't free → BLE re-init OOMed → `bleAdapter.begin()` HUNG (device
+  needed a reset). `esp_wifi_stop/deinit` returned 0x3001 (already deinited), confirming the leak is
+  netif/LWIP, not the driver.
+- **FIX = RAW, netif-free WiFi** (bypass the Arduino `WiFi` class entirely): `esp_wifi_init(
+  WIFI_INIT_CONFIG_DEFAULT())` + `esp_wifi_set_mode(AP)` + minimal `wifi_config_t` AP + `esp_wifi_start`
+  + `esp_wifi_set_channel`; TX beacons with `esp_wifi_80211_tx`; teardown `esp_wifi_stop`+`esp_wifi_deinit`.
+  We only need 802.11 beacon injection, NOT an IP stack, so skipping netif removes the leak AND lowers
+  footprint. MEASURED full cycle:
+  ```
+  BLE up        internal=14,756
+  BLE-off       internal=53,396   (freed ~38.6 KB)
+  WiFi-up       init/mode/cfg/start all 0x0   internal=12,912   (raw WiFi ~41 KB, vs Arduino ~52 KB)
+  beacons       sent=100 fail=0
+  wifi_deinit=0 internal=53,444   (FULLY reclaimed — no leak)
+  BLE-restored  internal=14,800   (bleAdapter.begin() OK; back to baseline)
+  ```
+- **REAL BLE CENTRAL RECONNECT CONFIRMED (bleak on the PC):** connected to `SleazyCrow`
+  (F4:2D:C9:34:66:6A) → triggered cycle → **link DROPPED** when WiFi took over → after broadcast,
+  **re-found + RECONNECTED: True**. Device alive (ping F2). So the BLE↔WiFi handoff works seamlessly,
+  **no reboot fallback needed.** ✅✅
+- Harmless: `wifi:failed to post WiFi event=NN ret=259` (AP events with no netif handler) — beacons
+  still TX fine; suppress later with a no-op event handler or ignore.
+- Production TODO (not blockers): `begin()` `new`s serverCallbacks/characteristicCallbacks each call —
+  delete-old or guard before re-entry to avoid a per-cycle leak; repeated-cycle stress test (many
+  WiFi broadcasts back-to-back) to confirm no cumulative leak.
+
+### REFRAMED PATH FORWARD — Option 1 alone is INSUFFICIENT; the answer is B (+A), NOW PROVEN
+The boot-OOM work was correct but the real wall is runtime internal-DRAM: only ~15.5 KB free with
+NimBLE + all modules resident. (Matches the "heap-under-load" watch item in prelaunch QA.) The
+minimal combospam PoC had ~132 KB free because it lacked the full firmware's modules/buffers.
+Directions (B now proven; the user's call on shape — simultaneous mode is the casualty):
+- **A. Lean WiFi init** — bypass Arduino `WiFi.mode()`, call `esp_wifi_init()` with a trimmed
+  `wifi_init_config_t` (static RX buffers, 1 TX buffer, no AMPDU, smaller mgmt pool). Runtime
+  config, NO lib rebuild. Risk: even lean WiFi may exceed ~15 KB free.
+- **B. Tear down NimBLE for WiFi mode** — WiFi-only broadcast deinits the BLE stack first to free
+  its internal DRAM, broadcasts, then restores BLE (drops the app link while broadcasting — matches
+  the original single-radio "run standalone" design note). Likely makes WiFi-only feasible;
+  **simultaneous BLE+WiFi probably NOT feasible in this budget** (revise that goal). Need to measure
+  how much internal DRAM NimBLE teardown frees (next experiment).
+- **C. Option 2** — full `esp32-arduino-lib-builder` rebuild with trimmed WiFi static buffers / BT
+  Classic mem release. Heaviest; re-validate everything.
+- **D. Ship BLE-only broadcast now**, treat WiFi SSID broadcast as a later/maybe. BLE works today.
+
 ## NEXT STEPS (for the resuming session — start here)
-Margin bracketing is DONE (shortfall ~9–10 KB; data favors Option 1). Immediate next action:
-1. **Test 3 — confirm Option 1 end-to-end.** On `feature/spam-suite`, convert ProtoPirate `loadStack_`
-   (12 KB, > the whole shortfall) from a static xTaskCreateStatic buffer to dynamic `xTaskCreate`
-   (read how it's created first; keep the same stack size). Build with `-DSPAM_ENABLE_WIFI=1`, flash
-   COM22, confirm it BOOTS. Then REGRESSION: ProtoPirate decode, CC1101 record/replay, TPMS, nRF,
-   BLE app link — all still work. Also test runtime-peak (ProtoPirate decode WHILE WiFi spam running).
-2. If Test 3 passes → Option 1 is the answer; wire WiFi back on by default (or keep the flag + flip it),
-   verify BLE+WiFi+simultaneous broadcast end-to-end over the real firmware.
-3. If Test 3 shows runtime-peak OOM → reconsider Option 2 (WiFi static-buffer reduction via lib build).
-4. Then: Flutter app UI (list editor + save/load lists + WiFi/BLE/both selector), once fw foundation done.
-5. Then Karma PoC → Karma; Popup Packs (verified payloads + iPhone X); full OTA + regression pass.
+B+A is PROVEN end-to-end (teardown → netif-free WiFi broadcast → BLE restore → real central reconnect).
+Core feasibility risk is RETIRED. Remaining = integrate it into `SpamModule` + full regression.
+1. **Implement B+A in `SpamModule`** — replace the Arduino `WiFi.mode/softAP` path (which leaks ~18 KB
+   and breaks restore) with the RAW netif-free sequence proven in cmd 0x09: WiFi START (mode has WiFi) →
+   `NimBLEDevice::deinit(true)` → `esp_wifi_init(DEFAULT)`+set_mode(AP)+min AP cfg+start+set_channel →
+   beacon loop (`esp_wifi_80211_tx`) → STOP (or timer/button) → `esp_wifi_stop`+`esp_wifi_deinit` →
+   `bleAdapter.begin()`. Remove the BOTH (simultaneous) mode — infeasible. Fix `begin()` callbacks leak
+   (delete-old/guard) + add a no-op WiFi event handler to silence the harmless post-event errors.
+   WiFi STOP mechanism = USER DECISION (timed / button / both) — the app can't stop it (link is down).
+   Verify on COM22: `wifiBeacons` climbs, BLE restores after STOP, app reconnects; back-to-back cycles.
+2. Visibility (needs user + phone): SSIDs appear in a phone's WiFi list (adb `cmd wifi
+   set-scan-throttle-enabled false`), BLE names on a scanner. Re-confirm on the real firmware.
+3. Regression (bench, needs RF props + user): the ProtoPirate load-stack change must be re-proven on
+   a REAL .sub — SD on COM22 is currently EMPTY (0 .sub files); user must drop real captures so the
+   dynamic-stack load/decode path is tested with a real signal. Then full suite: TPMS, Sub-GHz
+   record/replay, PP decode+forward, brute, RollJam, nRF spectrum/jammer, MouseJack.
+4. Then: Flutter app UI (WiFi/BLE selector — drop BOTH); Karma PoC → Karma; Popup Packs; full OTA.
+
+**COM22 currently runs the restore-test build** (source reverted; binary still has the temp 0x09 cmd).
+Reflash a clean build before any further test.
+
+**Note on the Option 1 change (uncommitted):** keep it — genuine improvement (fixes boot, frees
+~12 KB) and needed by any WiFi direction. Stack DEPTH unchanged (still 12 KB), so the only new risk
+is heap availability at load-task creation; still must be regression-tested with a real .sub.
 
 **This doc is the live handoff channel — keep it updated at every milestone** (user's instruction).
 Resume by reading this doc + the `sleazycrow-ble-spam.md` / `sleazycrow-wifi-ssid-spam.md` memory files.

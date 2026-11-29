@@ -10,6 +10,7 @@
 #include "BruterCommands.h"
 #include "NrfCommands.h"
 #include "SpamCommands.h"
+#include "BleSpamCommands.h"
 #include "TpmsCommands.h"
 #include "OtaCommands.h"
 #include "ButtonCommands.h"
@@ -814,6 +815,7 @@ void setup()
 #endif
     NrfCommands::registerCommands(commandHandler);
     SpamCommands::registerCommands(commandHandler);
+    BleSpamCommands::registerCommands(commandHandler);
     TpmsCommands::registerCommands(commandHandler);
     OtaCommands::registerCommands(commandHandler);
     ButtonCommands::registerCommands(commandHandler);

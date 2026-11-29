@@ -3,8 +3,12 @@
  * @brief BLE command handlers for Message Broadcast (SpamModule).
  *
  * Command protocol (app -> firmware):
- *   0x74 = SPAM_START   [mode:1][channel:1][count:1] then count x [len:1][utf8 bytes]
- *                       mode bit0 = BLE names, bit1 = WiFi SSIDs (both = simultaneous)
+ *   0x74 = SPAM_START   [mode:1][channel:1][durationSec:2 LE][count:1]
+ *                       then count x [len:1][utf8 bytes]
+ *                       mode bit0 = BLE names, bit1 = WiFi SSIDs.
+ *                       WiFi is a TIMED standalone session (drops BLE, cannot run with
+ *                       it): durationSec is capped to 1 hour; 0 -> module default.
+ *                       BLE-only ignores durationSec (app-controlled stop).
  *   0x75 = SPAM_STOP    (no payload)
  *   0x76 = SPAM_STATUS  (no payload) -> status notification
  *
@@ -54,13 +58,14 @@ private:
             NotificationType::SpamEvent, resp, sizeof(resp));
     }
 
-    // 0x74: SPAM_START [mode][channel][count] then count x [len][bytes]
+    // 0x74: SPAM_START [mode][channel][durationSec:2LE][count] then count x [len][bytes]
     static bool handleStart(const uint8_t* data, size_t len) {
-        if (len < 3) { ack(MSG_COMMAND_ERROR, 2); return false; }  // bad payload
-        uint8_t mode    = data[0];
-        uint8_t channel = data[1];
-        uint8_t count   = data[2];
-        size_t off = 3;
+        if (len < 5) { ack(MSG_COMMAND_ERROR, 2); return false; }  // bad payload
+        uint8_t  mode     = data[0];
+        uint8_t  channel  = data[1];
+        uint16_t duration = (uint16_t)(data[2] | (data[3] << 8));
+        uint8_t  count    = data[4];
+        size_t off = 5;
 
         SpamModule::clearList();
         uint8_t stored = 0;
@@ -77,9 +82,13 @@ private:
         }
         if (stored == 0) { ack(MSG_COMMAND_ERROR, 4); return false; }  // empty list
 
-        bool ok = SpamModule::start(mode, channel);
-        if (ok) { ESP_LOGI("SpamCmd", "START mode=0x%02X entries=%d", mode, stored); sendStatus(); }
-        else    { ack(MSG_COMMAND_ERROR, 5); }
+        bool ok = SpamModule::start(mode, channel, duration);
+        if (ok) {
+            ESP_LOGI("SpamCmd", "START mode=0x%02X entries=%d dur=%us", mode, stored, duration);
+            sendStatus();
+        } else {
+            ack(MSG_COMMAND_ERROR, 5);
+        }
         return ok;
     }
 

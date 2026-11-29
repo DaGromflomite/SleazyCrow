@@ -22,9 +22,9 @@
 StackType_t ProtoPirateModule::taskStack_[ProtoPirateModule::TASK_STACK_SIZE];
 StaticTask_t ProtoPirateModule::taskTcb_;
 
-// Static allocation for the dedicated file-load task
-StackType_t ProtoPirateModule::loadStack_[ProtoPirateModule::LOAD_STACK_SIZE];
-StaticTask_t ProtoPirateModule::loadTcb_;
+// The dedicated file-load task is created DYNAMICALLY (see header) so its 12 KB
+// stack lives on the heap and is only reserved while a load is running — this
+// frees early-boot static DRAM for the WiFi-enabled build.
 char ProtoPirateModule::loadPath_[128];
 volatile bool ProtoPirateModule::loadBusy_ = false;
 
@@ -52,11 +52,12 @@ bool ProtoPirateModule::loadSubFileAsync(const char* filePath) {
     loadBusy_ = true;
     strncpy(loadPath_, filePath, sizeof(loadPath_) - 1);
     loadPath_[sizeof(loadPath_) - 1] = '\0';
-    // Pinned to Core 1 (APP core), like the other RF tasks.
-    TaskHandle_t h = xTaskCreateStaticPinnedToCore(
-        loadFileTask, "PPFileLoad", LOAD_STACK_SIZE, nullptr, 2,
-        loadStack_, &loadTcb_, 1);
-    if (h == nullptr) {
+    // Pinned to Core 1 (APP core), like the other RF tasks. Dynamic allocation:
+    // LOAD_STACK_SIZE is in bytes (ESP-IDF's xTaskCreate stack-depth unit).
+    TaskHandle_t h = nullptr;
+    BaseType_t ok = xTaskCreatePinnedToCore(
+        loadFileTask, "PPFileLoad", LOAD_STACK_SIZE, nullptr, 2, &h, 1);
+    if (ok != pdPASS || h == nullptr) {
         loadBusy_ = false;
         ESP_LOGE(TAG, "loadSubFileAsync: failed to create task");
         return false;

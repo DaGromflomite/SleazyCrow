@@ -39,6 +39,9 @@ enum BinaryMessageType {
   // TPMS sniffer notifications (0xD8-0xD9)
   tpmsHit(0xD8),            // One decoded TPMS sensor (32-bit ID fingerprint)
   tpmsStatus(0xD9),         // TPMS sniffer status (active, freq, seen, packets)
+  // Spam / spoof broadcast status (0xDA; moved off 0xD8 which collided with tpmsHit)
+  spamStatus(0xDA),         // BLE/WiFi broadcast status (running, mode, count, counters)
+  bleSpamStatus(0xDB),      // BLE pop-up spam suite status (running, attack, packets)
   // OTA notifications (0xE0-0xE2)
   otaProgress(0xE0),        // OTA write progress
   otaComplete(0xE1),        // OTA finished successfully
@@ -1118,6 +1121,34 @@ class BinaryMessageParser {
               'packets': data[7] | (data[8] << 8),
               // Radio activity: raw edges/256 over the last 2 s (0 = radio silent).
               if (data.length > 9) 'activity': data[9],
+            },
+          };
+
+        // ── Spam / spoof broadcast status ──────────────────────
+        case BinaryMessageType.spamStatus:
+          // [0xDA][running:1][mode:1][count:1][bleCycles:4LE][wifiBeacons:4LE]
+          if (data.length < 12) return null;
+          return {
+            'type': 'SpamStatus',
+            'data': {
+              'running': data[1] != 0,
+              'mode': data[2],
+              'count': data[3],
+              'bleCycles': data[4] | (data[5] << 8) | (data[6] << 16) | (data[7] << 24),
+              'wifiBeacons': data[8] | (data[9] << 8) | (data[10] << 16) | (data[11] << 24),
+            },
+          };
+
+        // ── BLE pop-up spam suite status ───────────────────────
+        case BinaryMessageType.bleSpamStatus:
+          // [0xDB][running:1][attack:1][packets:4LE]
+          if (data.length < 7) return null;
+          return {
+            'type': 'BleSpamStatus',
+            'data': {
+              'running': data[1] != 0,
+              'attack': data[2],
+              'packets': data[3] | (data[4] << 8) | (data[5] << 16) | (data[6] << 24),
             },
           };
 
