@@ -1,9 +1,16 @@
 # Sleazy Crow — Full Reinstall (Firmware + APK)
 
-Recovery bundle for the **long-run BLE spam** build (Fast Pair rolling-identity `0x09` +
-duty-cycle pacing). Everything needed to rebuild a machine from zero is here or in the repo:
-source (all branches), prebuilt firmware binaries (`prebuilt/firmware/`), and the Android APK
-(attached as a **Release asset** on this repo — too big for git).
+Recovery bundle for the **full BLE spam suite** build. The firmware here includes **everything**:
+the Android long-run sustain work (Fast Pair rolling `0x09` / fixed-cast `0x0B` + duty-cycle pacing,
+plus the app-side *protect-this-phone* self-exclusion + per-phone cooldown reset) **and** the ported
+**Sour Apple** research tools (fixed action-code selector + stable-MAC fixed cast `0x0C`). Everything
+needed to rebuild a machine from zero is here or in the repo: source (all branches), prebuilt firmware
+binaries (`prebuilt/firmware/`, firmware `b72517b…` with both features), and the Android APK
+(`app-release.apk`, attached as a **Release asset** on the repo — too big for git).
+
+**Either location is self-sufficient:** this Desktop folder has the flashable firmware + APK + these
+steps; the GitHub repo has source + `prebuilt/firmware/` + this doc, with the APK on the
+`crowlongv1-recovery` Release. Flash the firmware (§1) and install the APK (§2) to recover fully.
 
 - **Firmware source:** branch `feature/spam-suite` (this is the working line; `main`/`v2-unstable` are the published/unstable lines).
 - **App source:** `mobile_app/` (Flutter).
@@ -53,12 +60,12 @@ Then flash them with the Option A command. Do **not** use `pio run -t upload` on
 
 ## 2. Install the Android app (APK)
 
-The APK is attached as a **Release asset** on this repo (Releases → latest). `SleazyCrow.apk`
-(release build) is the normal install; a debug APK is also attached.
+In this Desktop folder it's `SleazyCrow-longrun.apk`. On GitHub it's attached as a **Release asset**
+(`crowlongv1-recovery` → `app-release.apk`); a larger debug APK is also attached.
 
 ```bash
-# with the phone connected and USB debugging on:
-adb install -r SleazyCrow.apk
+# with the phone connected and USB debugging on (use whichever filename you have):
+adb install -r SleazyCrow-longrun.apk
 # or copy the APK to the phone and tap it (enable "install unknown apps" for your file manager)
 ```
 
@@ -80,11 +87,16 @@ flutter build apk --release     # output: build/app/outputs/flutter-apk/app-rele
 The firmware control protocol (serial `0xAA` frames or BLE) is documented in
 `docs/BLE-SPAM-SUITE.md`. Quick reference:
 
-- **Start:** cmd `0x77` `[attack]` — `0x07` = Fast Pair stable cast, `0x09` = rolling identity,
-  `0x05` = Samsung watch/buds. **Stop:** `0x78`. **Status:** `0x79`.
-- **Tune (`0x7A`):** `[intervalMs][macHold/cast][appleVariant][dwellSec][cooldownSec][burstSec][quietSec]`.
+- **Start:** cmd `0x77` `[attack]` — `0x01` = Sour Apple (Continuity), `0x05` = Samsung watch/buds,
+  `0x07` = Fast Pair stable cast, `0x09` = rolling identity, `0x0B` = **fixed watch cast (Android
+  long-run winner)**, `0x0C` = **Apple stable-MAC fixed cast (research)**. **Stop:** `0x78`. **Status:** `0x79`.
+- **Tune (`0x7A`):** `[intervalMs][macHold/cast][appleVariant][dwellSec][cooldownSec][burstSec][quietSec]([actionCode])`.
   Duty-cycle pacing = `burstSec`/`quietSec` (advertise `burst`, go silent `quiet`, repeat); this is
-  what sustains popups in waves instead of being locked out after ~1 min.
+  what sustains Android popups in waves instead of being locked out after ~1 min. Optional 8th byte
+  `actionCode` pins one Continuity action (0 = round-robin; Sour Apple research).
+- **Note on Sour Apple:** `0x01` is the shipping attack; fully-patched iOS (27) hard-caps the pairing
+  UI at ~3 pops/reboot regardless of technique (`0x0C`/action-code are research tools that confirmed
+  this). Older iOS and the Android attacks are not capped.
 - **Measured sustain (warm cache, Pixel):** 50 s burst / 30 s quiet, cast 3 → ~4.6 popups/min, zero
   spoofing blocks for ~6 min/phone. The equilibrium sweep (`tools/blespam-sustain/`) searches for a
   break time that loops indefinitely.
