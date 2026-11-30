@@ -96,6 +96,7 @@ private:
         if (len >= 4) BleSpamModule::setDwellSec(data[3]);      // stealth dwell (paced rotation)
         if (len >= 5) BleSpamModule::setCooldownSec(data[4]);   // rolling-identity re-show cooldown
         if (len >= 7) BleSpamModule::setPacing(data[5], data[6]); // duty-cycle burst/quiet (0=continuous)
+        if (len >= 8) BleSpamModule::setActionCode(data[7]);     // pin one Continuity action code (0=round-robin)
         sendStatus();
         return true;
     }

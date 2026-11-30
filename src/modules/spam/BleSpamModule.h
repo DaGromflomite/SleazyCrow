@@ -63,6 +63,11 @@ public:
                                     // rotation) — the sustain build. Pairs with duty-cycle pacing to
                                     // keep watch cards coming in waves for minutes. Tests whether a
                                     // watch card's longer on-screen dwell beats the earbud fixed cast.
+        ATTACK_APPLE_FIXED  =0x0C,  // SUSTAINED SOUR APPLE: small fixed cast of STABLE-MAC Continuity
+                                    // "devices", each fires its action popup then retires and a fresh
+                                    // identity (new addr + next action code) rotates in. Mirrors the
+                                    // Fast Pair rolling scheduler for iOS — tests whether iOS 17+ caps
+                                    // by MAC churn/reputation (bypassable) vs a hard global limit.
     };
 
     /// Start the pop-up flood for the given attack. BLE-only; keeps the app link.
@@ -75,6 +80,7 @@ public:
     ///   macHold    : ads broadcast per NRPA address before it rotates (1 = rotate every ad)
     ///   appleVariant: 0 prox(paired/battery) · 1 prox(new/setup) · 2 nearby-action · 3 cycle all
     static void setTuning(uint8_t intervalMs, uint8_t macHold, uint8_t appleVariant);
+    static void setActionCode(uint8_t c);   // pin one Continuity action code (0 = round-robin)
     static uint8_t tuneIntervalMs();
     static uint8_t tuneMacHold();
     static uint8_t tuneAppleVariant();
