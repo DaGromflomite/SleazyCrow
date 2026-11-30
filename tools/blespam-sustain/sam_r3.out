@@ -1,0 +1,19 @@
+
+===== ROUND 3 rate 21:56:55 =====
+[serial] Crow COM22
+
+[watch-fixed 0x0B cast3]
+[watch-fixed 0x0B cast3] 68 in 8min = 8.5/min ; per-min=[8, 9, 9, 8, 9, 9, 7, 9] ; tail=25
+
+[watch-fixed 0x0B cast4]
+[watch-fixed 0x0B cast4] 68 in 8min = 8.5/min ; per-min=[10, 8, 9, 8, 9, 8, 9, 7] ; tail=24
+
+[watch-fixed 0x0B cast6]
+[watch-fixed 0x0B cast6] 3 in 8min = 0.4/min ; per-min=[3, 0, 0, 0, 0, 0, 0, 0] ; tail=0
+
+[watch-ROLLING 0x0A cast4]
+[watch-ROLLING 0x0A cast4] 2 in 8min = 0.2/min ; per-min=[2, 0, 0, 0, 0, 0, 0, 0] ; tail=0
+
+[earbud-fixed 0x07 cast3]
+[earbud-fixed 0x07 cast3] 49 in 8min = 6.1/min ; per-min=[6, 6, 6, 7, 6, 5, 7, 5] ; tail=17
+ROUND 3 DONE. Fastest sustain: watch-fixed 0x0B cast3 at 8.5/min. watch-fixed:8.5 | watch-fixed:8.5 | watch-fixed:0.4 | watch-ROLLING:0.2 | earbud-fixed:6.1

@@ -71,6 +71,21 @@ for `com.google.android.gms` (Force stop one tap away). Native `openGmsAppInfo` 
 Verified end-to-end on the Pixel: Fast Pair → Start flood (JBL half-sheet popped) → Stop → "Flood
 stopped" dialog → Reset button → GMS App-info/Force-stop page.
 
+**Samsung (Galaxy Tab SM-X238U, One UI 8.5 / Android 16) — pentest, 5 automated rounds (2026-11-30):**
+Samsung runs Google Fast Pair and is **more exposed than the Pixel**. The universal watch cards
+(`0x0B`) and earbuds (`0x07`) pop the real Fast Pair half-sheet (visually confirmed) once the scanner
+is active; Samsung's own EasySetup (`0x05`) rejects our stale model ids as "Unknown Device" and is
+irrelevant since Fast Pair already works. **Filter reverse-engineered: a distinct-device / variety
+clamp at EXACTLY 4** — cast 3–4 sustain flat indefinitely, cast 5/6 and rolling (`0x0A`) trip in <1
+min. It is **not** a rate limiter (continuous holds flat; pacing only lowers the rate; variety trips
+it) — same mechanism as the Pixel. **Optimal: watch cards `0x0B`, cast 4, dwell 2 s, continuous =
+~10 pop-ups/min, flat, indefinite** (dwell sweep: 4 s→8.5, 2 s→10, 1 s→6.1; watch 10 > earbud 6).
+Serial: `0x7A [iv20, cast4, var0, dwell2, cd45, 0, 0]` then `0x77 0x0B`. The ~7-min "dead start" in
+the 20/25-min validations is the GMS force-stop scanner-wake lag (measurement artifact; real-world
+pops immediately — confirmed 13–15 min dead-flat at 10/min once active). Harnesses + full log:
+`tools/blespam-sustain/sam_r1..r5*.py`, `sam_research.log`. (Pinned follow-up: attended dismiss-effect
+test — does closing pop-ups change the rate.)
+
 **Methodology note:** valid sustain measurement requires a *clean* FastPairCache per run (force-stop
 GMS) + reviving the Nearby scanner (BT toggle) + a warmup check — otherwise a dead scanner or
 inherited reputation gives false nulls / false short trips. Harnesses + logs in

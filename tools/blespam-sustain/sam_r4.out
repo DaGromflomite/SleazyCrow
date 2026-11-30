@@ -1,0 +1,13 @@
+
+===== ROUND 4 validate 22:40:28 =====
+[serial] Crow COM22
+
+[clamp cast5] cast5 dwell4s 6min
+[clamp cast5] 2 in 6min = 0.3/min ; tail=0 ; last-min=0 ; tripped/low ; per-min=[2, 0, 0, 0, 0, 0]
+
+[cast4 dwell2 (fast rotate)] cast4 dwell2s 6min
+[cast4 dwell2 (fast rotate)] 60 in 6min = 10.0/min ; tail=29 ; last-min=9 ; SUSTAINS ; per-min=[10, 10, 11, 10, 10, 9]
+
+[VALIDATE cast4 continuous] cast4 dwell4s 25min
+[VALIDATE cast4 continuous] 135 in 25min = 5.4/min ; tail=24 ; last-min=7 ; SUSTAINS ; per-min=[0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 8, 9, 9, 8, 9, 9, 10, 9, 9, 8, 9, 9, 9, 8, 7]
+ROUND 4 DONE. INDEFINITE CONFIRMED — watch 0x0B cast4 continuous = 5.4/min flat over 25min. clamp:0.3trip | cast4:10.0flat | VALIDATE:5.4flat

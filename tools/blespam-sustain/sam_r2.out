@@ -1,0 +1,19 @@
+
+===== ROUND 2 pacing/taper 21:01:08 =====
+[serial] Crow COM22
+
+[continuous] burst0/quiet0 10min
+[continuous] total=81 per-min=[8, 8, 10, 7, 7, 8, 9, 8, 9, 7] tail(min7-9)=24 FLAT/sustains
+
+[50/30] burst50/quiet30 10min
+[50/30] total=53 per-min=[6, 5, 4, 4, 7, 6, 5, 4, 8, 4] tail(min7-9)=16 FLAT/sustains
+
+[50/60] burst50/quiet60 10min
+[50/60] total=36 per-min=[7, 2, 5, 2, 2, 5, 2, 5, 1, 5] tail(min7-9)=11 FLAT/sustains
+
+[30/60] burst30/quiet60 10min
+[30/60] total=29 per-min=[3, 4, 1, 3, 5, 0, 4, 4, 0, 5] tail(min7-9)=9 tapers
+
+[40/80] burst40/quiet80 10min
+[40/80] total=28 per-min=[5, 0, 6, 0, 6, 0, 6, 0, 5, 0] tail(min7-9)=5 tapers
+ROUND 2 DONE. Best sustain: continuous (tail=24, total=81). continuous:tail24 | 50/30:tail16 | 50/60:tail11 | 30/60:tail9 | 40/80:tail5

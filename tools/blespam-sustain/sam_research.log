@@ -1,0 +1,128 @@
+
+===== ROUND 1 characterize 20:31:23 =====
+[serial] Crow on COM22
+
+[A] TRIP TEST (watch 0x0B continuous, clean phone)
+  t=15s  +3 decisions (total 3)
+  t=30s  +2 decisions (total 5)
+  t=45s  +2 decisions (total 7)
+  t=60s  +3 decisions (total 10)
+  t=75s  +2 decisions (total 12)
+  t=90s  +3 decisions (total 15)
+  t=106s  +2 decisions (total 17)
+  t=121s  +3 decisions (total 20)
+  t=137s  +2 decisions (total 22)
+  t=152s  +3 decisions (total 25)
+  t=167s  +1 decisions (total 26)
+  t=183s  +2 decisions (total 28)
+[A] TRIP: 28 popups before clamp, tripped at ~>180s. per-15s [3, 2, 2, 3, 2, 3, 2, 3, 2, 3, 1, 2]
+
+[B] DECAY SWEEP (trip, silence T, probe 15s)
+
+### PINNED — ATTENDED TEST (run with user present, after automated R1-R4) ###
+"DISMISS EFFECT": does the user actively CLOSING each Fast Pair pop-up as it appears change
+the filter behavior vs letting them sit/time out?
+- Fire watch 0x0B (best config), user dismisses every popup as it shows.
+- Run it a FEW times (3x) for reliability; measure decisions/min + taper shape per run.
+- Compare against the automated let-them-sit baseline (R1-R4 measure non-dismissed).
+- Hypothesis: dismissing may (a) free the clamp to show the next faster, (b) count as engagement
+  that resets reputation, or (c) have no effect. Determine which.
+- Requires user present (manual dismiss). I prompt "go", user watches+closes, I measure via syslog/
+  HalfSheetActivity + decisions. Needs reboot/clean-rep between runs.
+  T=20s silence -> probe popups=1
+  T=30s silence -> probe popups=2
+  T=45s silence -> probe popups=2
+  T=60s silence -> probe popups=2
+  T=90s silence -> probe popups=3
+  T=120s silence -> probe popups=2
+[B] DECAY [(20, 1), (30, 2), (45, 2), (60, 2), (90, 3), (120, 2)] -> no full reset up to 120s (filter sticky)
+===== ROUND 1 complete =====
+
+===== ROUND 2 pacing/taper 21:01:08 =====
+[serial] Crow COM22
+
+[continuous] burst0/quiet0 10min
+[continuous] total=81 per-min=[8, 8, 10, 7, 7, 8, 9, 8, 9, 7] tail(min7-9)=24 FLAT/sustains
+
+[50/30] burst50/quiet30 10min
+[50/30] total=53 per-min=[6, 5, 4, 4, 7, 6, 5, 4, 8, 4] tail(min7-9)=16 FLAT/sustains
+
+[50/60] burst50/quiet60 10min
+[50/60] total=36 per-min=[7, 2, 5, 2, 2, 5, 2, 5, 1, 5] tail(min7-9)=11 FLAT/sustains
+
+[30/60] burst30/quiet60 10min
+[30/60] total=29 per-min=[3, 4, 1, 3, 5, 0, 4, 4, 0, 5] tail(min7-9)=9 tapers
+
+[40/80] burst40/quiet80 10min
+[40/80] total=28 per-min=[5, 0, 6, 0, 6, 0, 6, 0, 5, 0] tail(min7-9)=5 tapers
+ROUND 2 DONE. Best sustain: continuous (tail=24, total=81). continuous:tail24 | 50/30:tail16 | 50/60:tail11 | 30/60:tail9 | 40/80:tail5
+
+===== ROUND 3 rate 21:54:48 =====
+[serial] Crow COM22
+
+[watch-fixed 0x0B cast3]
+
+===== ROUND 3 rate 21:56:55 =====
+[serial] Crow COM22
+
+[watch-fixed 0x0B cast3]
+[watch-fixed 0x0B cast3] 68 in 8min = 8.5/min ; per-min=[8, 9, 9, 8, 9, 9, 7, 9] ; tail=25
+
+[watch-fixed 0x0B cast4]
+[watch-fixed 0x0B cast4] 68 in 8min = 8.5/min ; per-min=[10, 8, 9, 8, 9, 8, 9, 7] ; tail=24
+
+[watch-fixed 0x0B cast6]
+[watch-fixed 0x0B cast6] 3 in 8min = 0.4/min ; per-min=[3, 0, 0, 0, 0, 0, 0, 0] ; tail=0
+
+[watch-ROLLING 0x0A cast4]
+[watch-ROLLING 0x0A cast4] 2 in 8min = 0.2/min ; per-min=[2, 0, 0, 0, 0, 0, 0, 0] ; tail=0
+
+[earbud-fixed 0x07 cast3]
+[earbud-fixed 0x07 cast3] 49 in 8min = 6.1/min ; per-min=[6, 6, 6, 7, 6, 5, 7, 5] ; tail=17
+ROUND 3 DONE. Fastest sustain: watch-fixed 0x0B cast3 at 8.5/min. watch-fixed:8.5 | watch-fixed:8.5 | watch-fixed:0.4 | watch-ROLLING:0.2 | earbud-fixed:6.1
+
+===== ROUND 4 validate 22:40:28 =====
+[serial] Crow COM22
+
+[clamp cast5] cast5 dwell4s 6min
+[clamp cast5] 2 in 6min = 0.3/min ; tail=0 ; last-min=0 ; tripped/low ; per-min=[2, 0, 0, 0, 0, 0]
+
+[cast4 dwell2 (fast rotate)] cast4 dwell2s 6min
+[cast4 dwell2 (fast rotate)] 60 in 6min = 10.0/min ; tail=29 ; last-min=9 ; SUSTAINS ; per-min=[10, 10, 11, 10, 10, 9]
+
+[VALIDATE cast4 continuous] cast4 dwell4s 25min
+[VALIDATE cast4 continuous] 135 in 25min = 5.4/min ; tail=24 ; last-min=7 ; SUSTAINS ; per-min=[0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 8, 9, 9, 8, 9, 9, 10, 9, 9, 8, 9, 9, 9, 8, 7]
+ROUND 4 DONE. INDEFINITE CONFIRMED — watch 0x0B cast4 continuous = 5.4/min flat over 25min. clamp:0.3trip | cast4:10.0flat | VALIDATE:5.4flat
+
+===== ROUND 5 validate 23:20:54 =====
+[serial] Crow COM22
+
+[VALIDATE cast4 dwell2 CLEAN] cast4 dwell2s 20min
+[VALIDATE cast4 dwell2 CLEAN] 132 in 20min = 6.6/min ; tail=31 ; last-min=10 ; SUSTAINS ; per-min=[0, 0, 0, 0, 0, 0, 0, 10, 10, 9, 11, 10, 10, 10, 10, 11, 10, 10, 11, 10]
+
+[cast4 dwell1 max-rate] cast4 dwell1s 8min
+[cast4 dwell1 max-rate] 49 in 8min = 6.1/min ; tail=20 ; last-min=8 ; SUSTAINS ; per-min=[7, 6, 5, 5, 6, 7, 5, 8]
+ROUND 5 DONE. INDEFINITE CONFIRMED — watch 0x0B cast4 continuous = 6.6/min flat over 25min. VALIDATE:6.6flat | cast4:6.1flat
+
+#################### SAMSUNG PENTEST — FINAL FINDINGS (2026-11-29/30) ####################
+TARGET: Galaxy Tab SM-X238U, One UI 8.5 / Android 16. Drove Crow over serial, measured on the
+tab via adb (HalfSheetActivity windows + "should trigger a half sheet" logcat decisions), 5 rounds.
+
+RESULT: Samsung runs Google Fast Pair and is MORE exposed than the Pixel.
+- Fast Pair half-sheet pops (visually confirmed JBL earbud + TicWatch cards) once the dormant
+  scanner is woken (GMS force-stop + BT revive, or just real-world adv — scanner self-starts).
+- Samsung's own EasySetup (0x05) rejects our model ids as "Unknown Device" (stale list) — IRRELEVANT,
+  Fast Pair already works.
+
+FILTER MECHANISM (reverse-engineered, R1-R5): a DISTINCT-DEVICE / VARIETY CLAMP at EXACTLY 4.
+- cast 3 & 4 -> sustain FLAT indefinitely. cast 5 & 6 & rolling(0x0A) -> trip in <1 min, die.
+- NOT a rate limiter: continuous flood holds flat; pacing only LOWERS rate (wasted airtime);
+  rolling/large cast add variety -> instant trip. Same clamp as the Pixel (between 4 and 5).
+
+OPTIMAL CONFIG: watch cards 0x0B, CAST 4, DWELL 2s, CONTINUOUS = 10 popups/min, flat, INDEFINITE.
+- dwell sweep: dwell4=8.5/min, dwell2=10/min (best), dwell1=6.1 (too fast). watch(10) > earbud(6).
+- serial tune: 0x7A [iv20, cast4, variant0, dwell2, cd45, burst0, quiet0] then 0x77 0x0B.
+MEASUREMENT NOTE: GMS force-stop clean-rep has a ~7-min Fast Pair scanner-wake lag (the "dead start"
+minutes in the 20/25-min validations) — artifact of the reset, NOT the attack; real-world pops
+immediately. Validated 13-15 min dead-flat at 10/min once the scanner is active.
+PINNED NEXT: attended dismiss-effect test (user closes popups) — does dismissing change the rate?

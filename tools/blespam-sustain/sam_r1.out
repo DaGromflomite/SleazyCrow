@@ -1,0 +1,28 @@
+
+===== ROUND 1 characterize 20:31:23 =====
+[serial] Crow on COM22
+
+[A] TRIP TEST (watch 0x0B continuous, clean phone)
+  t=15s  +3 decisions (total 3)
+  t=30s  +2 decisions (total 5)
+  t=45s  +2 decisions (total 7)
+  t=60s  +3 decisions (total 10)
+  t=75s  +2 decisions (total 12)
+  t=90s  +3 decisions (total 15)
+  t=106s  +2 decisions (total 17)
+  t=121s  +3 decisions (total 20)
+  t=137s  +2 decisions (total 22)
+  t=152s  +3 decisions (total 25)
+  t=167s  +1 decisions (total 26)
+  t=183s  +2 decisions (total 28)
+[A] TRIP: 28 popups before clamp, tripped at ~>180s. per-15s [3, 2, 2, 3, 2, 3, 2, 3, 2, 3, 1, 2]
+
+[B] DECAY SWEEP (trip, silence T, probe 15s)
+  T=20s silence -> probe popups=1
+  T=30s silence -> probe popups=2
+  T=45s silence -> probe popups=2
+  T=60s silence -> probe popups=2
+  T=90s silence -> probe popups=3
+  T=120s silence -> probe popups=2
+[B] DECAY [(20, 1), (30, 2), (45, 2), (60, 2), (90, 3), (120, 2)] -> no full reset up to 120s (filter sticky)
+===== ROUND 1 complete =====
