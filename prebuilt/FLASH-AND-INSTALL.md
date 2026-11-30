@@ -12,6 +12,16 @@ binaries (`prebuilt/firmware/`, firmware `b72517b…` with both features), and t
 steps; the GitHub repo has source + `prebuilt/firmware/` + this doc, with the APK on the
 `crowlongv1-recovery` Release. Flash the firmware (§1) and install the APK (§2) to recover fully.
 
+**What the app + firmware do (full suite):**
+- **Spoof List** — broadcast custom **BLE device-name** lists and **WiFi SSID** lists (32 entries per
+  list, saved to SD). The `SpamModule` firmware + the app's Spoof List tab.
+- **BLE Spam** — pairing-popup floods: Sour Apple (iOS Continuity), Fast Pair (Android), Swift Pair
+  (Windows), Samsung EasySetup, Bad Apple, Kitchen Sink, and **Long-run Android (sustained)** — watch
+  cards / earbuds with duty-cycle pacing, protect-this-phone self-exclusion, and cooldown reset. The
+  `BleSpamModule` firmware + the app's BLE Spam tab.
+- **Research knobs (serial only, not app buttons):** Apple fixed-cast `0x0C`, action-code selector,
+  Samsung/Fast-Pair tuning — all in this firmware, driven over the `0xAA`/`0x7A` serial protocol.
+
 - **Firmware source:** branch `feature/spam-suite` (this is the working line; `main`/`v2-unstable` are the published/unstable lines).
 - **App source:** `mobile_app/` (Flutter).
 - **Binary integrity:** `prebuilt/firmware/SHA256SUMS.txt`.
