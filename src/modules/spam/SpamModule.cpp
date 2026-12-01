@@ -164,6 +164,16 @@ void SpamModule::wifiTask(void*) {
     bool wifiOk = wifiRawUp(s_channel);
     if (wifiOk) {
         uint8_t buf[160];
+        // CHANNEL HOPPING (reverse-engineered from the WiFi Pineapple's PineAP:
+        // PINEAPPLE_SSID_POOL_START is paired with PINEAPPLE_HOPPING_START). A victim's
+        // radio sits on / scans whatever channel it favours; beaconing one fixed channel
+        // (old behaviour) means anyone not on that channel never sees the SSIDs. We sweep
+        // the whole SSID list on each non-overlapping 2.4 GHz channel in turn (1/6/11 — the
+        // set phones dwell on), re-emitting per channel so the names show up regardless of
+        // where the target is listening. The DS-param IE in each beacon is set to the
+        // channel we're actually transmitting on (a mismatch makes scanners drop the frame).
+        static const uint8_t HOP_CH[] = {1, 6, 11};
+        uint8_t hop = 0;
         while (s_running && (int32_t)(s_wifiDeadlineMs - millis()) > 0) {
             // BUTTON1 (active LOW) early-stop, confirmed stable to reject noise.
             if (digitalRead(BUTTON1) == LOW) {
@@ -171,11 +181,13 @@ void SpamModule::wifiTask(void*) {
                 if (digitalRead(BUTTON1) == LOW) break;
             }
             if (s_count == 0) { vTaskDelay(pdMS_TO_TICKS(100)); continue; }
+            uint8_t ch = HOP_CH[hop++ % (sizeof(HOP_CH))];
+            esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE);
             for (uint8_t i = 0; i < s_count && s_running; i++) {
                 uint8_t bssid[6];
                 for (int b = 0; b < 6; b++) bssid[b] = (uint8_t)(esp_random() & 0xFF);
                 bssid[0] = (bssid[0] & 0xFE) | 0x02;       // locally administered
-                int len = buildBeacon(buf, s_list[i], s_channel, bssid);
+                int len = buildBeacon(buf, s_list[i], ch, bssid);
                 if (esp_wifi_80211_tx(WIFI_IF_AP, buf, len, false) == ESP_OK) s_wifiBeacons++;
                 vTaskDelay(pdMS_TO_TICKS(10));
                 if ((int32_t)(s_wifiDeadlineMs - millis()) <= 0) break;
