@@ -274,3 +274,64 @@ Resume by reading this doc + the `sleazycrow-ble-spam.md` / `sleazycrow-wifi-ssi
 - No guessing/assumptions; verify on real hardware; real data only. (User reinforced repeatedly.)
 - Feasibility gate before building; test every function physically; fix firmware not signals.
 - Commit locally, never publish without explicit word. Branch protects shipped code.
+
+## 2026-12-01 — REAL-WORLD END-TO-END VERIFICATION (on hardware, independent scanners)
+User report: "spoof and spam don't work — SSID and BLE pairings don't show; your tests were garbage."
+Diagnosed and fixed on the bench Crow (COM22, ESP32-PICO-D4 v1.1, MAC f4:2d:c9:34:66:68).
+
+ROOT CAUSE of "SSID doesn't show": WiFi was **compiled out** of the shipped build. `SPAM_ENABLE_WIFI`
+defaulted to 0 and the prebuilt `firmware.bin` had NO WiFi code at all (esp_wifi_*/ieee80211/beacon
+absent — verified by binary scan). Fix: `-DSPAM_ENABLE_WIFI=1` in platformio.ini + refreshed prebuilt
+(commit 526d3cb). WiFi-enabled full firmware now boots clean (static RAM ~106 KB; ProtoPirate dynamic
+load-stack keeps it under the early-boot margin).
+
+VERIFIED (not beacon-counter theatre this time — independent receivers):
+- **BLE control connect**: 10/10 connect+GATT-discover cycles from an independent PC BLE central (bleak).
+- **BLE popup adverts ON AIR** (PC BLE radio, separate hardware): Fast Pair (svc fe2c), Apple (mfg 0x004C),
+  Samsung (mfg 0x0075) — all present with rotating MACs, packet counters climbing.
+- **WiFi SSID spam VISIBLE on a real phone**: Pixel 8 Pro `cmd wifi list-scan-results` SEES all broadcast
+  SSIDs on ch6 at ~-47 dBm with rotating BSSIDs. (Device wifiBeacons also climbs ~120/s.)
+
+LESSON / CORRECTION to earlier claims: the prior "30/30" and soak "PASS" rows measured the **transmitted**
+beacon counter + BLE reconnect — they NEVER confirmed a scanner actually LISTS the SSID. That was the hole
+the user hit. `netsh wlan show networks` on the PC is NOT a valid check while the PC's WiFi is associated
+(it won't scan ch6 off-channel) — it showed 0 even though the phone saw all 3. Always verify spam with a
+SEPARATE receiving device (phone WiFi scan / second radio), never only the TX counter.
+
+FOLLOW-UPS (not yet fixed):
+1. **Name leak in spoofed BLE adverts**: Fast Pair / Apple / Samsung adverts carry the real GATT name
+   "SleazyCrow" in scan-response. Doesn't block the popup (keyed on svc/mfg data) but is an OPSEC/detection
+   defect. Fix: suppress the device name while BleSpamModule advertising is active.
+2. **App launch over adb**: this Pixel's shell can't resolve/launch ANY third-party activity (Magisk too) —
+   package-visibility limit, not an app bug. App→Crow live-write test needs a human tap; command builders
+   verified byte-identical to the validated 0x74/0x77 frames.
+
+## 2026-12-01 (cont.) — TWO MORE REAL REGRESSIONS FIXED (connection + name spoof)
+User: "you broke the apk<->phone connection path" + "all spoofing must actually SHOW ids —
+who gives a fuck if it's transmitting and no one can see it." Both reproduced and fixed on
+real hardware; verified by a real scanner SEEING the ids (not TX counters).
+
+1) **App can't reconnect after a spam session** (commit 1590c8d). The spoof advertises via raw
+   ble_gap_adv_set_data(), leaving NimBLE's m_advDataSet=true; on stop, adv->start() SKIPS the
+   field rebuild, so the control advert (service 6e400001 + name) never comes back and the app —
+   which discovers by that service UUID — can't find the Crow until a power cycle. Fix:
+   setScanResponse(true) before start() in BleSpamModule::stop() + SpamModule::bleAdvRestore()
+   (forces m_advDataSet=false -> rebuild). VERIFIED (PC BT, app's exact 6e400001 filter): findable
+   idle, 0 during spam, FINDABLE AGAIN after stop (was 0 before). Plus 5/5 connect+handshake, MTU 512.
+
+2) **BLE name spoof aired NOTHING** (commit 38fb1f1). rotateBleMac() built an NRPA (top bits 00);
+   ble_hs_id_set_rnd() only accepts a STATIC random addr (top bits 11) and returns EINVAL otherwise,
+   so ble_gap_adv_start failed every cycle (bleCycles=0) and no name was ever visible. Fix: v[5] |= 0xC0.
+   VERIFIED (PC BT active scan): all 3 names visible; bleCycles climbs.
+
+SUITE VISIBILITY — all verified on REAL radios (current firmware, every fix in):
+- BLE names: 3/3 visible (PC BT, active scan).
+- WiFi SSIDs: 3/3 visible (Pixel 8 Pro `cmd wifi list-scan-results`, ch6).
+- Fast Pair: visible, 18 distinct MACs (PC BT active — NOTE: passive WinRT scan under-samples
+  rotating-MAC adverts, use ACTIVE scan or it falsely reads 0). Apple + Samsung: visible.
+- Reconnect-after-spam: app-findable restored.
+
+STILL OPEN (needs the human — ntfy'd): confirm the PHONE APP itself connects + drives a spoof
+end-to-end. adb cannot launch third-party apps on this Pixel (package-visibility limit, Magisk
+control also fails), so this one step needs a tap. All firmware behind it is proven on real radios.
+Also still open: BLE spoof name-leak (SleazyCrow name in popup scan-resp; OPSEC, non-blocking).
