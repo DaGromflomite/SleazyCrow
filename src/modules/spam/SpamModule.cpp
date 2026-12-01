@@ -184,9 +184,22 @@ void SpamModule::wifiTask(void*) {
             uint8_t ch = HOP_CH[hop++ % (sizeof(HOP_CH))];
             esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE);
             for (uint8_t i = 0; i < s_count && s_running; i++) {
+                // STABLE BSSID per SSID (reverse-engineered from PineAP's 100%-hit behaviour):
+                // a real/Pineapple AP keeps ONE fixed BSSID and beacons it continuously, so
+                // every scanner locks onto it and keeps it in the list. We were randomising the
+                // BSSID on EVERY beacon — scanners key their table by BSSID and age out that
+                // churn, so some SSIDs (esp. a consistent one) kept getting dropped (the 2/3
+                // problem). Derive a deterministic, unique, locally-administered BSSID from the
+                // SSID text (FNV-1a) + its index, so each name is a persistent AP.
                 uint8_t bssid[6];
-                for (int b = 0; b < 6; b++) bssid[b] = (uint8_t)(esp_random() & 0xFF);
-                bssid[0] = (bssid[0] & 0xFE) | 0x02;       // locally administered
+                uint32_t h = 2166136261u;                  // FNV-1a
+                for (const char* p = s_list[i]; *p; ++p) { h ^= (uint8_t)*p; h *= 16777619u; }
+                bssid[0] = 0x02;                           // locally administered, unicast
+                bssid[1] = (uint8_t)(h);
+                bssid[2] = (uint8_t)(h >> 8);
+                bssid[3] = (uint8_t)(h >> 16);
+                bssid[4] = (uint8_t)(h >> 24);
+                bssid[5] = i;                              // guarantee uniqueness across the list
                 int len = buildBeacon(buf, s_list[i], ch, bssid);
                 if (esp_wifi_80211_tx(WIFI_IF_AP, buf, len, false) == ESP_OK) s_wifiBeacons++;
                 vTaskDelay(pdMS_TO_TICKS(10));
