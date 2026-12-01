@@ -746,7 +746,17 @@ void BleSpamModule::stop() {
     NimBLEServer* srv = NimBLEDevice::getServer();
     if (srv == nullptr || srv->getConnectedCount() == 0) {
         NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
-        if (adv) adv->start();
+        if (adv) {
+            // CRITICAL reconnect fix: the spoof advertised via the RAW NimHS API
+            // (ble_gap_adv_set_data), which changes the controller payload but leaves
+            // NimBLE's m_advDataSet=true — so a plain adv->start() SKIPS rebuilding and
+            // never re-emits our control advert (service 6e400001 + name). The app
+            // discovers the Crow by that service UUID, so after any spam session it
+            // could no longer find/connect the device until a reboot. Forcing
+            // m_advDataSet=false (setScanResponse) makes start() rebuild the real fields.
+            adv->setScanResponse(true);
+            adv->start();
+        }
     }
     s_attack = 0;
 }

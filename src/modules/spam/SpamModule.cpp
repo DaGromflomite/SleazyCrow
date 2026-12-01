@@ -205,8 +205,11 @@ void SpamModule::bleAdvRestore() {
     if (srv == nullptr || srv->getConnectedCount() == 0) {
         // No app connected: resume the normal connectable advertising so the app
         // can find us again. If a client is connected, leave advertising off.
+        // setScanResponse(true) forces m_advDataSet=false so start() REBUILDS the
+        // control advert (service 6e400001 + name) — a plain start() would skip the
+        // rebuild after raw ble_gap_adv_set_data and leave the app unable to find us.
         NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
-        if (adv) adv->start();
+        if (adv) { adv->setScanResponse(true); adv->start(); }
     }
 }
 
