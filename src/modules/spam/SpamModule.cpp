@@ -85,7 +85,11 @@ static int buildNameAdv(uint8_t* buf, const char* name) {
 static void rotateBleMac() {
     uint8_t v[6];
     for (int i = 0; i < 6; i++) v[i] = (uint8_t)(esp_random() & 0xFF);
-    v[5] &= 0x3F;                              // NRPA (top two bits 00)
+    // STATIC RANDOM address: top two bits MUST be 11. ble_hs_id_set_rnd() rejects
+    // anything else (an NRPA with top bits 00 returns BLE_HS_EINVAL), which made
+    // ble_gap_adv_start fail every cycle (bleCycles=0) so NO name ever aired. The
+    // working popup path uses |= 0xC0 for exactly this reason.
+    v[5] |= 0xC0;
     ble_hs_id_set_rnd(v);
 }
 void SpamModule::bleTask(void*) {
