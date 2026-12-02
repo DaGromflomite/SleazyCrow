@@ -1,4 +1,8 @@
 <!doctype html>
+<!-- SOURCE OF TRUTH for the Sleazy Crow web flasher.
+     Edit THIS template, then run:  python tools/sleazy.py package --apk <apk>
+     and publish dist/site/ to the gh-pages branch.
+     Do NOT hand-edit the deployed gh-pages/index.html - it will be overwritten. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -61,10 +65,28 @@
   td code { word-break: break-all; }
   .tablewrap { overflow-x: auto; }
   footer.muted { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 24px; }
+  .thanks { background: linear-gradient(135deg, rgba(255,79,163,.14), rgba(46,230,214,.10)); border: 1px solid var(--pink); border-radius: 16px; padding: 20px 22px; margin: 0 0 22px; text-align: center; }
+  .thanks h2 { margin: 0 0 6px; font-size: 1.3rem; }
+  .thanks p { margin: 6px auto; max-width: 52ch; color: var(--text); }
+  .thanks .names { display: flex; flex-wrap: wrap; gap: 12px 22px; justify-content: center; margin-top: 14px; }
+  .thanks .name { font-weight: 800; font-size: 1.5rem; letter-spacing: .4px; line-height: 1.1; }
+  .thanks .n1 { color: var(--pink); text-shadow: 0 0 14px rgba(255,79,163,.6); }
+  .thanks .n2 { color: var(--cyan); text-shadow: 0 0 14px rgba(46,230,214,.6); }
+  .thanks .n3 { color: var(--gold); text-shadow: 0 0 14px rgba(252,188,75,.6); }
 </style>
 </head>
 <body>
 <main>
+  <section class="thanks">
+    <h2>💜 Thank you to our testers</h2>
+    <p>This project would have stalled badly without you. Your patience and your bug reports mean the world. Huge thanks to:</p>
+    <div class="names">
+      <span class="name n1">404SkillNotFound</span>
+      <span class="name n2">GCash121</span>
+      <span class="name n3">Wreck</span>
+      <span class="name n1">MOB</span>
+    </div>
+  </section>
   <img class="banner" src="banner.png" alt="Sleazy Crow" onerror="this.remove()">
   <h1>Sleazy Crow <code>v{{VERSION}}</code></h1>
   <p class="sub">Community fork of <a href="https://github.com/Senape3000/EvilCrowRF-V2">Senape3000's EvilCrowRF-V2</a> firmware for the Evil Crow RF V2 — a pocket sub-GHz and 2.4 GHz radio tool, driven from an Android app over Bluetooth, with reliability fixes and its own features on top.</p>
@@ -84,7 +106,7 @@
       <li><b>Car key fobs (ProtoPirate)</b> — read a fob's make, button and rolling counter, and for the supported makes build and send the next valid code. Reading needs no setup; the public maker keys are built in, so next-code works out of the box for VAG, StarLine, Hyundai/Kia, Fiat, Ford and Chrysler/Dodge/Jeep/RAM. <i>Authorized testing only.</i></li>
       <li><b>"Is a car following me?"</b> — listen for the tire-pressure sensors on nearby cars and flag one whose IDs keep showing up across trips. Shows make, pressure and temperature.</li>
       <li><b>2.4 GHz (nRF24)</b> — spectrum view, jammer (on gear you own, where legal), and a MouseJack scan for vulnerable wireless mice and keyboards.</li>
-      <li><b>Files and updates</b> — manage the SD card over Bluetooth, pull signals from the community libraries, and update firmware over the air.</li>
+      <li><b>Files and updates</b> — manage the SD card over Bluetooth and pull signals from the community libraries. Firmware for this build is installed over USB from this page.</li>
     </ul>
     <p class="muted">This is a radio <b>test tool</b>. Listening is legal most places; transmitting and jamming are regulated and jamming is illegal in most countries. Only transmit on gear you own or are authorized in writing to test, and know your local law. See the manual's legal notice.</p>
     <div class="actions">
@@ -100,6 +122,7 @@
       <li>Use a USB-C <b>data</b> cable (not a charge-only one), and close anything else using the Crow's serial port.</li>
       <li>When the browser asks, <b>pick the Crow's serial/COM port</b> — the <b>USB-SERIAL (CH340)</b> one. If several are listed, unplug the Crow, see which disappears, replug it and pick that one.</li>
       <li>Choose <b>"Erase device"</b> when asked.</li>
+      <li><b>Install this build over USB from here, not over Bluetooth.</b> This version changes how the Crow and the app talk, and a Bluetooth (over-the-air) update from an older version can leave the Crow in a bad state. The in-app over-the-air firmware update is turned off for this build.</li>
       <li><b>If it says "Failed to initialize" or "wrong boot mode":</b> the board couldn't enter flashing mode. Unplug and re-plug the Crow, use a <b>different USB cable and a different port</b> (a direct motherboard/rear port, not a hub), then press Install again. Some Crows (CH340 USB chip) can't auto-enter flashing mode on <b>Windows</b> — if it keeps failing, try macOS, Linux or ChromeOS. Please report it either way.</li>
     </ul>
     <div class="actions">
@@ -114,7 +137,7 @@
   <section>
     <h2>2 · Install the app (Android)</h2>
     <p>The app controls the Crow over Bluetooth. It installs as its own app ("Sleazy Crow"),
-    next to the official EvilCrow RF app, so you can keep both. (The official app also works with this firmware.)</p>
+    next to the official EvilCrow RF app, so you can keep both.</p>
     <div class="actions">
       <a class="btn" href="{{APK_URL}}">Download {{APK}}</a>
     </div>
@@ -166,11 +189,6 @@
       <a class="btn" id="feature" href="https://github.com/DaGromflomite/SleazyCrow/issues/new" target="_blank" rel="noopener">Request a feature</a>
     </div>
     <p class="muted">See what's already requested on the <a href="https://github.com/DaGromflomite/SleazyCrow/issues?q=is%3Aissue+%5Bfeature%5D" target="_blank" rel="noopener">issues page</a> first, and add a 👍 there if your idea is already listed.</p>
-  </section>
-
-  <section>
-    <h2>Go back to the official firmware</h2>
-    <p>Any time, open <a href="https://senape3000.github.io/EvilCrowRF-V2/web-flasher/">Senape3000's official EvilCrow RF V2 web flasher</a>, connect, and choose erase. An ESP32 can always be reflashed over USB.</p>
   </section>
 
   <section class="warn">
