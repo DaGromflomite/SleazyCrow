@@ -8,6 +8,39 @@ Baseline: everything below is on top of the published **v1.2.0-beta** firmware +
 
 ---
 
+## nRF24 jammer — default strategy switched to packet flooding (clone-chip compatibility) (2026-12-02)
+
+**Problem (root cause of "jammer does nothing" complaints):** every jam mode defaulted to **CW
+(constant carrier, CONT_WAVE + PLL_LOCK)**. CW only radiates on a **genuine Nordic nRF24L01+**; the
+counterfeit clones (Si24R1 etc.) common on cheap E01-ML01 modules accept the `CONT_WAVE` register
+bit over SPI but emit **nothing**. So owners of clone modules had a jammer that transmitted zero RF
+by default. Bench-confirmed (HackRF One, controlled on/off at a clean channel 2.503 GHz): clone
+module CW = **1.00×** (noise floor, no output); packet flood = real RF.
+
+**Fix (firmware only — no app change needed):**
+- `NrfJammer::setDefaults()` → **`useFlooding = 1` for all 12 modes** (was CW). Packet flooding uses
+  ordinary PTX, which works on **every** nRF24 variant, genuine or clone.
+- `NRF_JAM_CFG_VERSION` **4 → 5** so already-flashed units discard the old CW config and adopt the
+  new flood default on next boot.
+- Single-channel flood now **streams continuously** (CE held HIGH, FIFO refilled on every empty slot,
+  3 ms floor) instead of the 3-packet burst-and-return used for hopping modes — much higher duty
+  cycle on a stationary target.
+- **CW remains fully available** per mode (the app's "Data Flooding" toggle → off). Doc/comments note
+  CW needs a genuine Nordic chip. CW code path is unchanged → no regression for genuine-chip users.
+
+**Bench result (clone module, Single Channel @2.503 GHz, same -g30 capture):**
+| Config | mean ratio vs off | max |
+|---|---|---|
+| Old CW default | 1.00× (nothing) | — |
+| Old burst-flood | 1.33× | 7 |
+| **New flood default + streaming** | **2.49×** | 11 |
+
+Spectrum analyzer (RX) was and remains fine (tracked HackRF carriers at CH50/CH10 exactly) — the
+nRF chip/SPI/antenna are healthy; only the clone's CW/PA are limited. A **genuine Nordic PA+LNA
+module** is still needed for a *strong* jammer; that's a hardware swap, out of firmware scope.
+
+---
+
 ## BLE spam — long-run sustained Android flood: equilibrium found + watch cards + app button (2026-11-29)
 
 **Authorized security testing only.** The BLE pairing-popup flood now **sustains indefinitely**

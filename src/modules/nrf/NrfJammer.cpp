@@ -4,17 +4,17 @@
  *
  * Hardware: E01-ML01SP2 (NRF24L01+ with PA+LNA, up to +20 dBm).
  *
- * Primary jamming strategy: **Constant Carrier (CW)**.
- * The nRF24L01+ is configured in continuous carrier mode (CONT_WAVE +
- * PLL_LOCK). Channel hops are performed by writing RF_CH register
- * directly — the PLL re-locks in ~130µs while the carrier never fully
- * turns off. This gives near-100% TX duty cycle and is proven reliable
- * for disrupting receivers via AGC saturation.
+ * Default jamming strategy: **Packet Flooding** (since config v5).
+ * Sends back-to-back garbage packets (ordinary PTX) creating collisions and
+ * CRC corruption. This works on EVERY nRF24 variant — genuine Nordic AND the
+ * counterfeit clones (Si24R1 etc.) common on cheap E01-ML01 modules.
  *
- * Data Flooding (writeFast bursts) is available as a per-mode option.
- * Sends garbage packets creating packet collisions and CRC corruption.
- * Best for channel-specific protocols (WiFi, BLE, Zigbee) but requires
- * CE pin management and has lower effective duty cycle than CW.
+ * Constant Carrier (CW) — CONT_WAVE + PLL_LOCK continuous unmodulated carrier,
+ * hopped by writing RF_CH directly (PLL re-locks ~130µs, carrier never off) —
+ * is available per-mode (useFlooding=0) and gives a stronger, higher-duty jam,
+ * BUT it only radiates on a GENUINE Nordic chip. The clone chips accept the
+ * CONT_WAVE bit over SPI yet emit nothing, so CW is no longer the default
+ * (bench-confirmed 2026-12-02: clone module → CW = 0 RF, flood = real RF).
  *
  * FHSS targets (Bluetooth, Drone) use random channel hopping
  * instead of sequential to de-correlate the jammer's pattern from
@@ -111,18 +111,27 @@ void NrfJammer::setDefaults() {
     //   who want packet collision attacks on specific protocols.
     //
     //                                    PA  DR   dwell  flood  bursts
-    modeConfigs_[NRF_JAM_FULL]       = { 3,  1,   0,     0,     3 };  // CW turbo: rapid sweep all 125ch
-    modeConfigs_[NRF_JAM_WIFI]       = { 3,  1,   0,     0,     3 };  // CW turbo: fast WiFi sweep
-    modeConfigs_[NRF_JAM_BLE]        = { 3,  1,   0,     0,     3 };  // CW turbo: fast BLE data sweep
-    modeConfigs_[NRF_JAM_BLE_ADV]    = { 3,  1,   0,     0,     3 };  // CW turbo: only 3ch, rapid cycling
-    modeConfigs_[NRF_JAM_BLUETOOTH]  = { 3,  1,   0,     0,     3 };  // CW turbo: FHSS random hop
-    modeConfigs_[NRF_JAM_USB]        = { 3,  1,   0,     0,     3 };  // CW turbo: 3ch rapid cycling
-    modeConfigs_[NRF_JAM_VIDEO]      = { 3,  1,   0,     0,     3 };  // CW turbo: analog video links
-    modeConfigs_[NRF_JAM_RC]         = { 3,  1,   0,     0,     3 };  // CW turbo: RC protocols
-    modeConfigs_[NRF_JAM_SINGLE]     = { 3,  1,   0,     0,     3 };  // CW turbo: single channel saturation
-    modeConfigs_[NRF_JAM_HOPPER]     = { 3,  1,   0,     0,     3 };  // CW turbo: custom range hopper
-    modeConfigs_[NRF_JAM_ZIGBEE]     = { 3,  1,   0,     0,     3 };  // CW turbo: Zigbee sub-channels
-    modeConfigs_[NRF_JAM_DRONE]      = { 3,  1,   0,     0,     3 };  // CW turbo: FHSS drone random hop
+    //
+    // flood=1 (packet flooding) is the default strategy for ALL modes.
+    // Rationale: CW (CONT_WAVE constant carrier) ONLY radiates on a GENUINE
+    // Nordic nRF24L01+.  The counterfeit chips common on cheap E01-ML01 modules
+    // (Si24R1 and other clones) accept the CONT_WAVE register bit over SPI but
+    // emit NOTHING — so a CW default left those users with a jammer that never
+    // transmitted.  Packet flooding uses ordinary PTX, which works on EVERY chip
+    // (clone or genuine).  CW remains available per-mode (useFlooding=0) for
+    // users with a confirmed genuine Nordic part who want the stronger carrier.
+    modeConfigs_[NRF_JAM_FULL]       = { 3,  1,   0,     1,     3 };  // Flood: rapid sweep all 125ch
+    modeConfigs_[NRF_JAM_WIFI]       = { 3,  1,   0,     1,     3 };  // Flood: fast WiFi sweep
+    modeConfigs_[NRF_JAM_BLE]        = { 3,  1,   0,     1,     3 };  // Flood: fast BLE data sweep
+    modeConfigs_[NRF_JAM_BLE_ADV]    = { 3,  1,   0,     1,     3 };  // Flood: only 3ch, rapid cycling
+    modeConfigs_[NRF_JAM_BLUETOOTH]  = { 3,  1,   0,     1,     3 };  // Flood: FHSS random hop
+    modeConfigs_[NRF_JAM_USB]        = { 3,  1,   0,     1,     3 };  // Flood: 3ch rapid cycling
+    modeConfigs_[NRF_JAM_VIDEO]      = { 3,  1,   0,     1,     3 };  // Flood: analog video links
+    modeConfigs_[NRF_JAM_RC]         = { 3,  1,   0,     1,     3 };  // Flood: RC protocols
+    modeConfigs_[NRF_JAM_SINGLE]     = { 3,  1,   0,     1,     3 };  // Flood: single channel saturation
+    modeConfigs_[NRF_JAM_HOPPER]     = { 3,  1,   0,     1,     3 };  // Flood: custom range hopper
+    modeConfigs_[NRF_JAM_ZIGBEE]     = { 3,  1,   0,     1,     3 };  // Flood: Zigbee sub-channels
+    modeConfigs_[NRF_JAM_DRONE]      = { 3,  1,   0,     1,     3 };  // Flood: FHSS drone random hop
 }
 
 // ── Channel lists for each jamming mode ─────────────────────────
@@ -336,7 +345,14 @@ const NrfJamModeInfo& NrfJammer::getModeInfo(NrfJamMode mode) {
 //          stays on during hops — cwOnChannel() only writes RF_CH,
 //          PLL re-locks in ~130µs with zero carrier gap.  Flooding
 //          remains available as user option.
-#define NRF_JAM_CFG_VERSION 4
+//   4 → 5: FLOOD (packet) as default for ALL modes.  CW (CONT_WAVE constant
+//          carrier) only emits on a GENUINE Nordic nRF24L01+; the common clone
+//          chips (Si24R1 etc.) accept the bit but radiate nothing, so the CW
+//          default left clone-module users with a jammer that never transmitted
+//          (confirmed on the bench 2026-12-02: CW = 0 RF, flood = real RF).
+//          Flooding works on every chip.  CW stays user-selectable per mode.
+//          Version bump forces existing flashed units to adopt the new default.
+#define NRF_JAM_CFG_VERSION 5
 
 void NrfJammer::loadConfigs() {
     setDefaults();  // Always start from defaults
@@ -718,7 +734,13 @@ void NrfJammer::jammerTask(void* param) {
         if (activeMode == NRF_JAM_SINGLE) {
             uint8_t ch = currentChannel_;
             if (flooding) {
-                floodOnChannel(ch, dwellMs);
+                // Stationary target: stream packets back-to-back for ~100% duty.
+                // floodOnChannel's dwell>0 path holds CE HIGH and refills the FIFO
+                // on every empty slot (zero inter-packet gap), far stronger than
+                // the 3-packet burst-and-return turbo path used for hopping modes.
+                // A 3ms floor keeps duty high while staying responsive to stop /
+                // live channel changes (checked each loop + inside floodOnChannel).
+                floodOnChannel(ch, dwellMs == 0 ? 3 : dwellMs);
             } else {
                 cwOnChannel(ch, dwellMs);
             }
