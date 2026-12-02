@@ -1,4 +1,8 @@
 <!doctype html>
+<!-- SOURCE OF TRUTH for the Sleazy Crow web flasher.
+     Edit THIS template, then run:  python tools/sleazy.py package --apk <apk>
+     and publish dist/site/ to the gh-pages branch.
+     Do NOT hand-edit the deployed gh-pages/index.html - it will be overwritten. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -38,6 +42,7 @@
   .warn { background: linear-gradient(180deg, #2A1C08 0%, #1C1306 100%); border-color: var(--gold); color: #FBE3B0; }
   .warn strong { display: block; font-size: 1.05rem; margin-bottom: 4px; color: var(--gold); }
   .warn a { color: var(--gold); }
+  .warn h2 { color: var(--gold); margin: 2px 0 8px; }
   ul, ol { padding-left: 1.3rem; margin: 6px 0; }
   li { margin: 4px 0; }
   li::marker { color: var(--pink); }
@@ -79,6 +84,7 @@
       <span class="name n1">404SkillNotFound</span>
       <span class="name n2">GCash121</span>
       <span class="name n3">Wreck</span>
+      <span class="name n1">MOB</span>
     </div>
   </section>
   <img class="banner" src="banner.png" alt="Sleazy Crow" onerror="this.remove()">
@@ -86,9 +92,8 @@
   <p class="sub">Community fork of <a href="https://github.com/Senape3000/EvilCrowRF-V2">Senape3000's EvilCrowRF-V2</a> firmware for the Evil Crow RF V2 — a pocket sub-GHz and 2.4 GHz radio tool, driven from an Android app over Bluetooth, with reliability fixes and its own features on top.</p>
 
   <section class="warn">
-    <strong>⚠ BETA: meant for testing.</strong>
-    Sleazy Crow is new and has been run on very few boards so far. Please install it and
-    <b>report back how it went, good or bad</b>.
+    <strong>💬 Join the Sleazy Crow Discord</strong>
+    Get help, share captures and hear about new builds: <a href="https://discord.gg/z2P2xnrpXE">discord.gg/z2P2xnrpXE</a>.
     Flashing with "erase" wipes the device's internal settings. Files on the SD card are not touched.
   </section>
 
@@ -186,10 +191,11 @@
     <p class="muted">See what's already requested on the <a href="https://github.com/DaGromflomite/SleazyCrow/issues?q=is%3Aissue+%5Bfeature%5D" target="_blank" rel="noopener">issues page</a> first, and add a 👍 there if your idea is already listed.</p>
   </section>
 
-  <section>
-    <h2>Support the project</h2>
-    <p>Sleazy Crow is free and open source. If it's useful to you, you can help keep the work going.</p>
+  <section class="warn">
+    <h2>Community &amp; support</h2>
+    <p>Join the chat to get help, share captures and hear about new builds. Sleazy Crow is free and open source — if it's useful to you, you can help keep the work going.</p>
     <div class="actions">
+      <a class="btn" href="https://discord.gg/z2P2xnrpXE" target="_blank" rel="noopener">💬 Join the Discord</a>
       <a class="btn" href="https://buymeacoffee.com/dagromflomite" target="_blank" rel="noopener">☕ Buy me a coffee</a>
     </div>
   </section>
