@@ -57,6 +57,12 @@
          box-shadow: 0 0 22px rgba(255, 79, 163, .45); transition: box-shadow .15s, background .15s; }
   .btn:hover { color: var(--on-accent); box-shadow: 0 0 32px rgba(255, 79, 163, .7); }
   .btn:active { background: var(--pink-press); }
+  .btn.ghost { background: transparent; color: var(--pink); border: 1px solid var(--pink); box-shadow: none; }
+  .btn.ghost:hover { color: var(--on-accent); background: var(--pink); box-shadow: 0 0 24px rgba(255, 79, 163, .5); }
+  #older-versions esp-web-install-button { display: inline-block; }
+  .downgrade { margin-top: 14px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; background: var(--panel-2); }
+  .downgrade summary { cursor: pointer; color: var(--gold); font-weight: 600; }
+  .downgrade[open] summary { margin-bottom: 8px; }
   .actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 12px; }
   .muted { color: var(--muted); font-size: .92rem; }
   table { border-collapse: collapse; width: 100%; font-size: .88rem; }
@@ -132,6 +138,13 @@
         <span slot="not-allowed">Flashing needs a secure (https) page.</span>
       </esp-web-install-button>
     </div>
+    <details id="downgrade" hidden class="downgrade">
+      <summary>Need to go back? Install a previous version</summary>
+      <p class="muted">Upgraded and want to roll back? Flash an earlier Sleazy Crow build here — same steps as
+        above (over USB, choose <b>"Erase device"</b>). Earlier builds are kept so a beta is always reversible.
+        The newest build is the <b>Install</b> button above.</p>
+      <div class="actions" id="older-versions"></div>
+    </details>
   </section>
 
   <section>
@@ -278,5 +291,36 @@ esptool --chip esp32 --baud 921600 write-flash 0x1000 bootloader.bin 0x8000 part
   })();
 </script>
 <script type="module" src="esp-web-tools/install-button.js"></script>
+<script>
+  // Downgrade list: read firmware/versions.json (written by tools/sleazy.py on publish) and
+  // offer an Install button for every build that isn't the current latest. If the file is
+  // missing or lists no older builds, the whole section stays hidden.
+  (function () {
+    fetch('firmware/versions.json', { cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (data) {
+        if (!data || !Array.isArray(data.versions)) return;
+        var older = data.versions.filter(function (v) { return !v.latest && v.version && v.manifest; });
+        if (!older.length) return;
+        var host = document.getElementById('older-versions');
+        older.forEach(function (v) {
+          var el = document.createElement('esp-web-install-button');
+          el.setAttribute('manifest', v.manifest);
+          var btn = document.createElement('button');
+          btn.setAttribute('slot', 'activate');
+          btn.className = 'btn ghost';
+          btn.textContent = 'Install v' + v.version;
+          el.appendChild(btn);
+          var uns = document.createElement('span');
+          uns.setAttribute('slot', 'unsupported');
+          uns.textContent = "Your browser can't flash devices. Use desktop Chrome, Edge or Opera.";
+          el.appendChild(uns);
+          host.appendChild(el);
+        });
+        document.getElementById('downgrade').hidden = false;
+      })
+      .catch(function () {});
+  })();
+</script>
 </body>
 </html>

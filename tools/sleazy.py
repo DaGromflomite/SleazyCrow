@@ -108,6 +108,17 @@ def numeric(version: str) -> str:
     return version.split("-")[0]
 
 
+def _ver_key(v: str) -> tuple[int, int, int, int]:
+    """Sort key for a version string like '2.3.6-beta'. A final release outranks a
+    -beta/-unstable with the same numbers."""
+    m = re.match(r"(\d+)\.(\d+)\.(\d+)(?:-(\w+))?", v)
+    if not m:
+        return (0, 0, 0, 0)
+    maj, mi, pa, lab = m.groups()
+    rank = 2 if lab is None else (1 if lab == "beta" else 0)
+    return (int(maj), int(mi), int(pa), rank)
+
+
 def cmd_set_version(args) -> None:
     if not re.fullmatch(r"\d+\.\d+\.\d+", args.version):
         die("give the version as X.Y.Z (add --beta for a beta)")
@@ -337,6 +348,12 @@ def cmd_package(args) -> None:
                     "parts": [{"path": n, "offset": o} for n, o in PARTS]}],
     }
     (fwdir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    # Baseline versions index for the flasher's downgrade list. `publish` expands this with
+    # every archived build already on gh-pages (the outgoing version is archived there).
+    (fwdir / "versions.json").write_text(json.dumps({
+        "latest": fw_str,
+        "versions": [{"version": fw_str, "manifest": "firmware/manifest.json", "latest": True}],
+    }, indent=2) + "\n", encoding="utf-8")
     table = "\n".join(
         f'      <tr><td><a href="firmware/{n}">{n}</a></td><td>0x{o:x}</td><td><code>{h}</code></td></tr>'
         for n, o, h in rows)
@@ -557,11 +574,41 @@ def cmd_publish(args) -> None:
         _run(["git", "worktree", "prune"], check=False)
         _run(["git", "fetch", remote, "gh-pages"])
         _run(["git", "worktree", "add", "-B", "gh-pages", str(wt), f"{remote}/gh-pages"])
+
+        # Archive the OUTGOING published build so it stays flashable as a downgrade, BEFORE the
+        # new build overwrites the top-level firmware/ files. The archived manifest's part paths
+        # are plain file names, so they resolve inside firmware/<version>/ once its bins are there.
+        wt_fw = wt / "firmware"
+        out_mf = wt_fw / "manifest.json"
+        if out_mf.exists():
+            try:
+                out_ver = json.loads(out_mf.read_text(encoding="utf-8")).get("version")
+            except Exception:
+                out_ver = None
+            if out_ver and out_ver != fw_str:
+                arch = wt_fw / out_ver
+                arch.mkdir(parents=True, exist_ok=True)
+                for f in wt_fw.iterdir():
+                    if f.is_file() and f.name != "versions.json":
+                        shutil.copyfile(f, arch / f.name)
+                print(f"  archived outgoing build {out_ver} -> firmware/{out_ver}/ (downgrade)")
+
         for item in site.rglob("*"):
             if item.is_file():
                 dst = wt / item.relative_to(site)
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(item, dst)
+
+        # Rebuild the downgrade index from the new latest + every archived build present.
+        versions = [{"version": fw_str, "manifest": "firmware/manifest.json", "latest": True}]
+        for d in sorted(wt_fw.iterdir()):
+            if d.is_dir() and (d / "manifest.json").exists() and d.name != fw_str:
+                versions.append({"version": d.name, "manifest": f"firmware/{d.name}/manifest.json"})
+        versions.sort(key=lambda e: (not e.get("latest"), [-x for x in _ver_key(e["version"])]))
+        (wt_fw / "versions.json").write_text(
+            json.dumps({"latest": fw_str, "versions": versions}, indent=2) + "\n", encoding="utf-8")
+        print(f"  downgrade versions available: {[e['version'] for e in versions if not e.get('latest')] or 'none'}")
+
         _run(["git", "add", "-A"], cwd=wt)
         if subprocess.run(["git", "diff", "--cached", "--quiet"], cwd=wt).returncode != 0:
             _run(["git", "commit", "-q", "-m", f"Deploy web flasher {tag}"], cwd=wt)
