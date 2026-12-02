@@ -68,6 +68,22 @@ public:
                                     // identity (new addr + next action code) rotates in. Mirrors the
                                     // Fast Pair rolling scheduler for iOS — tests whether iOS 17+ caps
                                     // by MAC churn/reputation (bypassable) vs a hard global limit.
+        ATTACK_KITCHEN_STEALTH=0x0D,// GREAT KITCHEN SINK: rolling stealth Fast Pair as the sustained
+                                    // Android backbone (evades the anti-spoof clamp, and Fast Pair
+                                    // cards render on EVERY GMS Android incl. Samsung, so it lands on
+                                    // Galaxy too) INTERLEAVED with churned Apple-action / Swift Pair /
+                                    // Samsung ads (no clamp on those) — so iOS + Windows + Samsung are
+                                    // all hit while Android keeps landing instead of decaying like
+                                    // 0x06. macHold = FP cast size, dwellSec = identity lifetime,
+                                    // intervalMs = per-ad cadence.
+        ATTACK_TRACKER      =0x0E,  // UNKNOWN-TRACKER ALERT: broadcast an Apple Find My offline-
+                                    // finding advertisement (OpenHaystack format: company 0x004C,
+                                    // type 0x12, 22-byte advertised key, MAC derived from the key)
+                                    // with a STABLE per-session key, so it looks like ONE separated
+                                    // tracker persistently near the target. Trips Android's DULT /
+                                    // "unknown tracker detected" + iOS "Found Moving With You" after
+                                    // the moving-with-you heuristic. Slow by design (sustained
+                                    // presence needed). intervalMs = advert cadence (spec ~2 s).
     };
 
     /// Start the pop-up flood for the given attack. BLE-only; keeps the app link.
