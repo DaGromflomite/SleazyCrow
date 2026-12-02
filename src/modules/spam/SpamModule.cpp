@@ -24,6 +24,9 @@
 
 // ble_hs_id_set_rnd lives in host/ble_hs_id.h, not exposed to our include path.
 extern "C" int ble_hs_id_set_rnd(const uint8_t *rnd_addr);
+// Clear the scan-response payload so our scannable (ADV_SCAN_IND) name adverts don't also
+// answer active scans with the device's "SleazyCrow" Complete Local Name (BT-pollution fix).
+extern "C" int ble_gap_adv_rsp_set_data(const uint8_t *data, int data_len);
 
 static const char* TAG = "Spam";
 
@@ -82,24 +85,31 @@ static int buildNameAdv(uint8_t* buf, const char* name) {
     memcpy(buf + n, name, nl); n += nl;
     return n;
 }
-static void rotateBleMac() {
-    uint8_t v[6];
-    for (int i = 0; i < 6; i++) v[i] = (uint8_t)(esp_random() & 0xFF);
-    // STATIC RANDOM address: top two bits MUST be 11. ble_hs_id_set_rnd() rejects
-    // anything else (an NRPA with top bits 00 returns BLE_HS_EINVAL), which made
-    // ble_gap_adv_start fail every cycle (bleCycles=0) so NO name ever aired. The
-    // working popup path uses |= 0xC0 for exactly this reason.
-    v[5] |= 0xC0;
-    ble_hs_id_set_rnd(v);
-}
 void SpamModule::bleTask(void*) {
     uint8_t buf[31];
     int idx = 0;
+    // BT-POLLUTION FIX (same as BleSpamModule): strip the "SleazyCrow" scan response so the
+    // spoofed per-name MACs are nameless and don't flood the phone's cache as fake Crows. The
+    // user's list name still airs in the ADV data (0x09); only the leaked device name is gone.
+    ble_gap_adv_stop();
+    ble_gap_adv_rsp_set_data(nullptr, 0);
     while (s_running && (s_mode & MODE_BLE)) {
         if (s_count == 0) { vTaskDelay(pdMS_TO_TICKS(100)); continue; }
+        uint8_t ni = (uint8_t)(idx % s_count); idx++;
+        const char* name = s_list[ni];
+        // STABLE per-name BLE address (same fix proven for WiFi SSIDs): keep ONE fixed
+        // address per name so every scanner locks onto it and KEEPS it in the list,
+        // instead of a flood of one-shot random MACs that scanners key by address and
+        // age out (that churn dropped names, exactly like WiFi's 2/3 problem). Static
+        // random addr => top two bits MUST be 11 (0xC0) or ble_hs_id_set_rnd rejects it.
+        uint8_t v[6];
+        uint32_t h = 2166136261u;
+        for (const char* p = name; *p; ++p) { h ^= (uint8_t)*p; h *= 16777619u; }
+        v[0]=(uint8_t)h; v[1]=(uint8_t)(h>>8); v[2]=(uint8_t)(h>>16);
+        v[3]=(uint8_t)(h>>24); v[4]=ni; v[5]=0xC0 | ((uint8_t)(h>>3) & 0x3F);
         ble_gap_adv_stop();
-        rotateBleMac();
-        int len = buildNameAdv(buf, s_list[idx++ % s_count]);
+        ble_hs_id_set_rnd(v);
+        int len = buildNameAdv(buf, name);
         ble_gap_adv_set_data(buf, len);
         struct ble_gap_adv_params p; memset(&p, 0, sizeof(p));
         p.conn_mode = BLE_GAP_CONN_MODE_NON;
@@ -230,15 +240,15 @@ void SpamModule::wifiTask(void*) {
 // ── lifecycle ────────────────────────────────────────────────────────────────
 void SpamModule::bleAdvRestore() {
     ble_gap_adv_stop();
-    NimBLEServer* srv = NimBLEDevice::getServer();
-    if (srv == nullptr || srv->getConnectedCount() == 0) {
-        // No app connected: resume the normal connectable advertising so the app
-        // can find us again. If a client is connected, leave advertising off.
-        // setScanResponse(true) forces m_advDataSet=false so start() REBUILDS the
-        // control advert (service 6e400001 + name) — a plain start() would skip the
-        // rebuild after raw ble_gap_adv_set_data and leave the app unable to find us.
-        NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
-        if (adv) { adv->setScanResponse(true); adv->start(); }
+    // setScanResponse(true) forces m_advDataSet=false so start() REBUILDS the control advert
+    // (service 6e400001 + name) instead of re-airing the stale raw ble_gap_adv_set_data spoof
+    // payload (which would hide our service AND trigger pairing popups). Do it ALWAYS — even
+    // while the app is connected — so the NEXT advert start (on disconnect) is clean too.
+    NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
+    if (adv) {
+        adv->setScanResponse(true);
+        NimBLEServer* srv = NimBLEDevice::getServer();
+        if (srv == nullptr || srv->getConnectedCount() == 0) adv->start();  // not connected: re-air now
     }
 }
 

@@ -138,6 +138,9 @@ class FirmwareBinaryProtocol {
   static const int BLE_SPAM_FASTPAIR_ROLL  = 0x09; // Fast Pair rolling earbud
   static const int BLE_SPAM_WATCH_ROLL     = 0x0A; // Universal watch cards, rolling
   static const int BLE_SPAM_WATCH_FIXED    = 0x0B; // Universal watch cards, FIXED cast (long-run winner)
+  static const int BLE_SPAM_APPLE_FIXED     = 0x0C; // Sustained Sour Apple, fixed stable-MAC cast
+  static const int BLE_SPAM_KITCHEN_STEALTH = 0x0D; // Great Kitchen Sink: stealth FP backbone + interleave
+  static const int BLE_SPAM_TRACKER         = 0x0E; // Unknown-tracker alert (Apple Find My offline-finding)
 
   // ── ProtoPirate Commands (0x60) ─────────────────────────────
   static const int MSG_PROTOPIRATE = 0x60;

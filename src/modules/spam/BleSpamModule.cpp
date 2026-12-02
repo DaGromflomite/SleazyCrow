@@ -23,6 +23,9 @@
 
 // Not exposed on our include path (same extern as SpamModule).
 extern "C" int ble_hs_id_set_rnd(const uint8_t *rnd_addr);
+// Clear/replace the scan-response payload. Our spoofed adverts are ADV_SCAN_IND (scannable);
+// without this, NimBLE answers active scans with the device's "SleazyCrow" Complete Local Name.
+extern "C" int ble_gap_adv_rsp_set_data(const uint8_t *data, int data_len);
 
 static const char* TAG = "BleSpam";
 
@@ -574,6 +577,14 @@ void BleSpamModule::task(void*) {
     uint8_t  curIdx = 0;
     uint32_t paceNext = 0;      // duty-cycle: next burst/quiet flip deadline
     bool     paceQuiet = false; // currently in a radio-silent quiet gap
+    // BT-POLLUTION FIX: strip the scan response for the whole spam session. Our adverts are
+    // ADV_SCAN_IND, and NimBLE's scan response still carries the real device name "SleazyCrow"
+    // (NimBLEDevice::init), so every spoofed random MAC answered an active scan with
+    // "SleazyCrow" — phones cached hundreds of phantom "SleazyCrow" devices, polluting the BT
+    // stack and later breaking the app's reconnect. Nameless scan response = no masquerade.
+    // stop()/bleAdvRestore rebuild the real scan response for the connectable control advert.
+    ble_gap_adv_stop();
+    ble_gap_adv_rsp_set_data(nullptr, 0);
     while (s_running) {
         uint8_t iv = s_intervalMs < 5 ? 5 : s_intervalMs;   // tunable cadence (max-popup research)
 
@@ -847,20 +858,19 @@ void BleSpamModule::stop() {
     NimBLEDevice::setPower(ESP_PWR_LVL_P3, ESP_BLE_PWR_TYPE_ADV);   // restore default ADV power
     // Restore the app's normal advertising so it stays discoverable / can reconnect.
     ble_gap_adv_stop();
-    NimBLEServer* srv = NimBLEDevice::getServer();
-    if (srv == nullptr || srv->getConnectedCount() == 0) {
-        NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
-        if (adv) {
-            // CRITICAL reconnect fix: the spoof advertised via the RAW NimHS API
-            // (ble_gap_adv_set_data), which changes the controller payload but leaves
-            // NimBLE's m_advDataSet=true — so a plain adv->start() SKIPS rebuilding and
-            // never re-emits our control advert (service 6e400001 + name). The app
-            // discovers the Crow by that service UUID, so after any spam session it
-            // could no longer find/connect the device until a reboot. Forcing
-            // m_advDataSet=false (setScanResponse) makes start() rebuild the real fields.
-            adv->setScanResponse(true);
-            adv->start();
-        }
+    NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
+    if (adv) {
+        // CRITICAL reconnect + pairing-popup fix: the spoof advertised via the RAW NimHS API
+        // (ble_gap_adv_set_data), which changes the controller payload but leaves NimBLE's
+        // m_advDataSet=true — so a plain adv->start() SKIPS rebuilding and never re-emits our
+        // control advert (service 6e400001 + name). Worse, the leftover Fast Pair payload keeps
+        // airing on our real address, triggering pairing popups until a reboot. Force
+        // m_advDataSet=false (setScanResponse) ALWAYS — even while the app is still connected —
+        // so that whenever advertising next starts (here, or in onDisconnect) it rebuilds the
+        // real fields instead of re-airing the stale spoof payload.
+        adv->setScanResponse(true);
+        NimBLEServer* srv = NimBLEDevice::getServer();
+        if (srv == nullptr || srv->getConnectedCount() == 0) adv->start();  // not connected: re-air now
     }
     s_attack = 0;
 }

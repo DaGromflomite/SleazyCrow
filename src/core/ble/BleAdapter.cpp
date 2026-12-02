@@ -7,6 +7,8 @@
 #include <cstring>
 #include <cstdio>
 #include "ConfigManager.h"
+#include "modules/spam/SpamModule.h"
+#include "modules/spam/BleSpamModule.h"
 
 static const char* TAG = "BleAdapter";
 
@@ -897,11 +899,32 @@ void BleAdapter::ServerCallbacks::onConnect(NimBLEServer* pServer, ble_gap_conn_
 void BleAdapter::ServerCallbacks::onDisconnect(NimBLEServer* pServer) {
     instance->deviceConnected = false;
     ESP_LOGI(TAG, "BLE Client disconnected");
-    
-    // Restart advertising — NimBLE handles this more efficiently than Bluedroid
+
+    // SAFETY AUTO-STOP: the app is the spam controller. If the BLE link drops while a
+    // broadcast is running, stop it — otherwise BLE name/Fast-Pair spam runs forever with
+    // no off switch short of a reboot (observed: Fast Pair popups persisting across
+    // sessions). The app's STOP (0x75) is the normal stop; this is the guarantee that a
+    // dropped/closed app can never leave spam running. EXCEPTION: a WiFi SSID session
+    // intentionally tears NimBLE down
+    // (which fires this callback) and manages its own lifecycle + clean reboot — never
+    // abort that here, or starting WiFi spam would immediately kill itself.
+    bool wifiSession = SpamModule::isRunning() && (SpamModule::mode() & SpamModule::MODE_WIFI);
+    if (!wifiSession) {
+        if (BleSpamModule::isRunning()) BleSpamModule::stop();
+        if (SpamModule::isRunning())    SpamModule::stop();
+    }
+
+    // Restart advertising with a FORCED clean rebuild. A prior spam session raw-set the advert
+    // payload (e.g. Fast Pair service data) via ble_gap_adv_set_data, leaving NimBLE's
+    // m_advDataSet=true; a plain restart would re-air that stale spoof payload on our real
+    // address — triggering pairing popups AND hiding our 6e400001 service so the app can't
+    // find us to reconnect. setScanResponse(true) flips m_advDataSet=false so start() rebuilds
+    // the real name + service fields.
     vTaskDelay(pdMS_TO_TICKS(500));
-    NimBLEDevice::startAdvertising();
-    ESP_LOGI(TAG, "NimBLE Advertising restarted");
+    NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
+    if (adv) { adv->setScanResponse(true); adv->start(); }
+    else     { NimBLEDevice::startAdvertising(); }
+    ESP_LOGI(TAG, "NimBLE Advertising restarted (clean rebuild)");
 }
 
 // Characteristic callbacks implementation

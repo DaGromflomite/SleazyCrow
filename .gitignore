@@ -26,3 +26,5 @@ mobile_app/windows/flutter/ephemeral/
 # local build artifacts / captures — never push
 backups/
 serial_log.txt
+# BLE-spam tuning research (large logs + device-named captures) — keep local, never ship to flasher
+tools/blespam-sustain/

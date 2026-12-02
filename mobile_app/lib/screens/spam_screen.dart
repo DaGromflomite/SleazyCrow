@@ -405,6 +405,9 @@ class _BleSpamTabState extends State<_BleSpamTab> {
     _SpamPreset('Samsung', 'Galaxy · Buds + Watch EasySetup', Icons.watch, FirmwareBinaryProtocol.BLE_SPAM_SAMSUNG),
     _SpamPreset('Bad Apple', 'iOS 17 · crash advertisement', Icons.warning_amber, FirmwareBinaryProtocol.BLE_SPAM_APPLE_CRASH),
     _SpamPreset('Kitchen Sink', 'Every platform, interleaved', Icons.blur_on, FirmwareBinaryProtocol.BLE_SPAM_KITCHEN_SINK),
+    _SpamPreset('Kitchen Sink+', 'Stealth · sustains past the anti-spoof clamp (pair with Long-run pacing)', Icons.auto_awesome, FirmwareBinaryProtocol.BLE_SPAM_KITCHEN_STEALTH),
+    _SpamPreset('Sour Apple+', 'iOS · sustained fixed-cast Continuity', Icons.apple, FirmwareBinaryProtocol.BLE_SPAM_APPLE_FIXED),
+    _SpamPreset('Tracker Alert', 'Apple Find My · triggers "unknown tracker" warning (slow)', Icons.location_searching, FirmwareBinaryProtocol.BLE_SPAM_TRACKER),
   ];
 
   @override
@@ -694,9 +697,9 @@ class _BleSpamTabState extends State<_BleSpamTab> {
                   padding: const EdgeInsets.all(12),
                   child: Column(children: [
                     Row(children: [
-                      Expanded(child: _longRunChoice('Watch cards', '~7.8 popups/min', Icons.watch, FirmwareBinaryProtocol.BLE_SPAM_WATCH_FIXED, running)),
+                      Expanded(child: _longRunChoice('Watch cards', '~10 popups/min', Icons.watch, FirmwareBinaryProtocol.BLE_SPAM_WATCH_FIXED, running)),
                       const SizedBox(width: 8),
-                      Expanded(child: _longRunChoice('Earbuds', '~5.5 popups/min', Icons.headphones, FirmwareBinaryProtocol.BLE_SPAM_FASTPAIR_REAL, running)),
+                      Expanded(child: _longRunChoice('Earbuds', '~6 popups/min', Icons.headphones, FirmwareBinaryProtocol.BLE_SPAM_FASTPAIR_REAL, running)),
                     ]),
                     const SizedBox(height: 10),
                     SizedBox(
