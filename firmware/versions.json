@@ -1,0 +1,16 @@
+{
+  "latest": "2.4.0-beta",
+  "versions": [
+    {
+      "version": "2.4.0-beta",
+      "manifest": "firmware/manifest.json",
+      "apk": "https://github.com/DaGromflomite/SleazyCrow/releases/download/v2.4.0-beta/SleazyCrow-v2.4.0-beta.apk",
+      "latest": true
+    },
+    {
+      "version": "2.3.5-beta",
+      "manifest": "firmware/2.3.5-beta/manifest.json",
+      "apk": "https://github.com/DaGromflomite/SleazyCrow/releases/download/v2.3.5-beta/SleazyCrow-v2.3.5-beta.apk"
+    }
+  ]
+}

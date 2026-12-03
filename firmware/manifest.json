@@ -1,6 +1,6 @@
 {
   "name": "Sleazy Crow",
-  "version": "2.3.5-beta",
+  "version": "2.4.0-beta",
   "new_install_prompt_erase": true,
   "builds": [
     {
