@@ -108,6 +108,13 @@ def numeric(version: str) -> str:
     return version.split("-")[0]
 
 
+def _apk_url(ver: str) -> str:
+    """GitHub-release download URL for a given version's APK (so the flasher can offer an
+    older app alongside an older firmware for downgrade)."""
+    return (f"https://github.com/{REPO_OWNER}/{REPO_NAME}/releases/download/"
+            f"v{ver}/{APK_PREFIX}{ver}.apk")
+
+
 def _ver_key(v: str) -> tuple[int, int, int, int]:
     """Sort key for a version string like '2.3.6-beta'. A final release outranks a
     -beta/-unstable with the same numbers."""
@@ -352,7 +359,8 @@ def cmd_package(args) -> None:
     # every archived build already on gh-pages (the outgoing version is archived there).
     (fwdir / "versions.json").write_text(json.dumps({
         "latest": fw_str,
-        "versions": [{"version": fw_str, "manifest": "firmware/manifest.json", "latest": True}],
+        "versions": [{"version": fw_str, "manifest": "firmware/manifest.json",
+                      "apk": _apk_url(fw_str), "latest": True}],
     }, indent=2) + "\n", encoding="utf-8")
     table = "\n".join(
         f'      <tr><td><a href="firmware/{n}">{n}</a></td><td>0x{o:x}</td><td><code>{h}</code></td></tr>'
@@ -600,10 +608,12 @@ def cmd_publish(args) -> None:
                 shutil.copyfile(item, dst)
 
         # Rebuild the downgrade index from the new latest + every archived build present.
-        versions = [{"version": fw_str, "manifest": "firmware/manifest.json", "latest": True}]
+        versions = [{"version": fw_str, "manifest": "firmware/manifest.json",
+                     "apk": _apk_url(fw_str), "latest": True}]
         for d in sorted(wt_fw.iterdir()):
             if d.is_dir() and (d / "manifest.json").exists() and d.name != fw_str:
-                versions.append({"version": d.name, "manifest": f"firmware/{d.name}/manifest.json"})
+                versions.append({"version": d.name, "manifest": f"firmware/{d.name}/manifest.json",
+                                 "apk": _apk_url(d.name)})
         versions.sort(key=lambda e: (not e.get("latest"), [-x for x in _ver_key(e["version"])]))
         (wt_fw / "versions.json").write_text(
             json.dumps({"latest": fw_str, "versions": versions}, indent=2) + "\n", encoding="utf-8")

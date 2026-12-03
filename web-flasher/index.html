@@ -63,6 +63,9 @@
   .downgrade { margin-top: 14px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; background: var(--panel-2); }
   .downgrade summary { cursor: pointer; color: var(--gold); font-weight: 600; }
   .downgrade[open] summary { margin-bottom: 8px; }
+  #older-versions { flex-direction: column; align-items: stretch; gap: 10px; }
+  .oldrow { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .oldver { color: var(--gold); font-weight: 600; min-width: 92px; }
   .actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 12px; }
   .muted { color: var(--muted); font-size: .92rem; }
   table { border-collapse: collapse; width: 100%; font-size: .88rem; }
@@ -304,18 +307,32 @@ esptool --chip esp32 --baud 921600 write-flash 0x1000 bootloader.bin 0x8000 part
         if (!older.length) return;
         var host = document.getElementById('older-versions');
         older.forEach(function (v) {
+          var row = document.createElement('div');
+          row.className = 'oldrow';
+          var tag = document.createElement('span');
+          tag.className = 'oldver';
+          tag.textContent = 'v' + v.version;
+          row.appendChild(tag);
           var el = document.createElement('esp-web-install-button');
           el.setAttribute('manifest', v.manifest);
           var btn = document.createElement('button');
           btn.setAttribute('slot', 'activate');
           btn.className = 'btn ghost';
-          btn.textContent = 'Install v' + v.version;
+          btn.textContent = 'Install firmware';
           el.appendChild(btn);
           var uns = document.createElement('span');
           uns.setAttribute('slot', 'unsupported');
           uns.textContent = "Your browser can't flash devices. Use desktop Chrome, Edge or Opera.";
           el.appendChild(uns);
-          host.appendChild(el);
+          row.appendChild(el);
+          if (v.apk) {
+            var apk = document.createElement('a');
+            apk.className = 'btn ghost';
+            apk.href = v.apk;
+            apk.textContent = 'Download app';
+            row.appendChild(apk);
+          }
+          host.appendChild(row);
         });
         document.getElementById('downgrade').hidden = false;
       })
