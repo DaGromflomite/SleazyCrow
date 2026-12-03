@@ -201,6 +201,7 @@ private:
 
     // Feed samples to all decoders
     void feedSamplesToDecoders(const std::vector<unsigned long>& samples);
+    bool feedOneSample(bool level, uint32_t duration);
 
     // Notify BLE clients of a new decode result
     void notifyDecodeResult(const PPDecodeResult& result);
@@ -239,11 +240,13 @@ private:
     static StaticTask_t taskTcb_;
 
     // Dedicated one-shot task for loadSubFileAsync(). Its stack must cover the
-    // FATFS open chain plus every decoder, so it's large and statically owned.
+    // FATFS open chain plus every decoder, so it's large. Allocated DYNAMICALLY
+    // (xTaskCreate) rather than static BSS: this frees ~12 KB of early-boot
+    // static DRAM, which is what lets the WiFi-enabled build boot (see
+    // docs/SPAM-SUITE-STATUS.md). The task self-deletes, so the idle task
+    // reclaims the heap stack; loadBusy_ guards against re-entry.
     static void loadFileTask(void* param);
-    static constexpr size_t LOAD_STACK_SIZE = 12 * 1024 / sizeof(StackType_t);
-    static StackType_t loadStack_[LOAD_STACK_SIZE];
-    static StaticTask_t loadTcb_;
+    static constexpr size_t LOAD_STACK_SIZE = 12 * 1024;  // bytes (ESP-IDF stack depth unit)
     static char loadPath_[128];
     static volatile bool loadBusy_;
 

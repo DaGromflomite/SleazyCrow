@@ -9,6 +9,8 @@
 #include "StateCommands.h"
 #include "BruterCommands.h"
 #include "NrfCommands.h"
+#include "SpamCommands.h"
+#include "BleSpamCommands.h"
 #include "TpmsCommands.h"
 #include "OtaCommands.h"
 #include "ButtonCommands.h"
@@ -480,6 +482,17 @@ void serialCommandTask(void* pvParameters) {
     while (true) {
         if (Serial.available()) {
             uint8_t byte = Serial.read();
+            // Hard overflow guard AT THE POINT OF WRITE. Several branches below
+            // (the SDR-text accumulator, the multi-byte raw commands) `continue`
+            // and skip the tail guard while still appending bytes, so a desynced
+            // stream could accumulate past buffer[511] and stomp adjacent globals
+            // (e.g. the sdspi SPIClass) — later surfacing as a bogus-pointer crash
+            // inside SD.open. Resetting here before every write makes an OOB write
+            // impossible on every path. A frame that can't fit 512 B is a desync;
+            // drop the stale bytes and resync on this one. Legit frames are <=388 B.
+            if (bufferIndex >= sizeof(buffer)) {
+                bufferIndex = 0;
+            }
             buffer[bufferIndex++] = byte;
 
             // Handle simple raw commands (non-framed) to avoid race with loop()
@@ -642,10 +655,12 @@ void serialCommandTask(void* pvParameters) {
                     uint16_t expectedLen = 7 + dataLen + 1; // header + data + checksum
                     
                     if (bufferIndex >= expectedLen) {
-                        // Process the complete packet
-                        bleAdapter.setSerialCommand(true);
-                        bleAdapter.processBinaryData(buffer, expectedLen);
-                        
+                        // Hand the packet to the shared inbound worker (same task
+                        // BLE uses) so SD writes from uploads persist. Processing
+                        // is async, but we've already copied the bytes out, so it
+                        // is safe to shift our buffer immediately below.
+                        bleAdapter.submitSerialCommand(buffer, expectedLen);
+
                         // Shift remaining data to start of buffer
                         size_t remaining = bufferIndex - expectedLen;
                         if (remaining > 0) {
@@ -799,6 +814,8 @@ void setup()
     ProtoPirateCommands::registerCommands(commandHandler);
 #endif
     NrfCommands::registerCommands(commandHandler);
+    SpamCommands::registerCommands(commandHandler);
+    BleSpamCommands::registerCommands(commandHandler);
     TpmsCommands::registerCommands(commandHandler);
     OtaCommands::registerCommands(commandHandler);
     ButtonCommands::registerCommands(commandHandler);

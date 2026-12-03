@@ -31,6 +31,48 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "canInstall" -> result.success(canInstall())
+                    "openFastPairSettings" -> {
+                        // Deep-link to Google Play services' notification settings,
+                        // where the operator turns the "Devices" category OFF (it
+                        // holds "Devices within reach" = the Fast Pair half-sheet).
+                        // Bench-proven: OFF stops the pop-ups on the Crow-linked
+                        // phone while the flood keeps running; ON brings them back.
+                        // We use this instead of the GMS Fast-Pair settings activity
+                        // because that activity opens a BLACK window when launched by
+                        // a third-party app (it only renders inside Google settings).
+                        // This notification page renders reliably from any app.
+                        // Fallbacks: generic app-notification settings, then Bluetooth.
+                        fun tryStart(i: Intent): Boolean = try {
+                            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); startActivity(i); true
+                        } catch (e: Exception) { false }
+                        val gms = "com.google.android.gms"
+                        val opened =
+                            tryStart(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, gms)) ||
+                            tryStart(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra("app_package", gms)
+                                .putExtra("app_uid", packageManager.getApplicationInfo(gms, 0).uid)) ||
+                            tryStart(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                        result.success(opened)
+                    }
+                    "openGmsAppInfo" -> {
+                        // Deep-link to Google Play services' App-info page, where
+                        // "Force stop" is one tap. Force-stopping GMS clears its
+                        // per-device Fast Pair anti-spam reputation (FastPairCache),
+                        // so the operator's OWN repeatedly-tested phone pops again.
+                        // Bench-proven: force-stop alone restores pop-ups (~15 s, GMS
+                        // + the Nearby scanner auto-revive). An app cannot force-stop
+                        // GMS itself (needs a system permission), so we one-tap the
+                        // operator to the button. Fallback: generic app settings.
+                        fun tryStart(i: Intent): Boolean = try {
+                            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); startActivity(i); true
+                        } catch (e: Exception) { false }
+                        val opened =
+                            tryStart(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.parse("package:com.google.android.gms"))) ||
+                            tryStart(Intent(Settings.ACTION_APPLICATION_SETTINGS))
+                        result.success(opened)
+                    }
                     "openInstallSettings" -> {
                         try {
                             val intent = Intent(

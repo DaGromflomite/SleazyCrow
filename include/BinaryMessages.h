@@ -58,6 +58,8 @@ enum BinaryMessageType : uint8_t {
     MSG_NRF_JAM_STATUS      = 0xD5, // Jammer status update
     MSG_NRF_JAM_MODE_CONFIG = 0xD6, // Per-mode config response/update
     MSG_NRF_JAM_MODE_INFO   = 0xD7, // Mode info (channels, description)
+    MSG_SPAM_STATUS         = 0xDA, // Spam (BLE/WiFi broadcast) status update (was 0xD8 — collided with MSG_TPMS_HIT)
+    MSG_BLE_SPAM_STATUS     = 0xDB, // BLE pop-up spam status: [running:1][attack:1][packets:4LE]
     
     // SDR mode events
     MSG_SDR_STATUS        = 0xC4,  // Device → App: SDR mode status

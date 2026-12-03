@@ -20,6 +20,7 @@ import 'signal_scanner_screen.dart';
 import 'tpms_screen.dart';
 import 'subghz_screen.dart';
 import 'nrf_screen.dart';
+import 'spam_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -38,6 +39,7 @@ class _HomeScreenState extends State<HomeScreen> {
     const HomeTab(),
     const SubGhzScreen(),
     const NrfScreen(),
+    const SpamScreen(),
     const FilesScreen(),
     const SettingsScreen(),
   ];
@@ -169,7 +171,7 @@ class _HomeScreenState extends State<HomeScreen> {
           // to connect when a device is needed, instead of locking the tab.
 
           // Handle debug mode activation on Settings tap
-          if (index == 4) {
+          if (index == 5) {
             _settingsTapCount++;
             if (_settingsTapCount == 1) {
               _startTapTimer();
@@ -210,6 +212,10 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
             label: AppLocalizations.of(context)!.nrfTab,
+          ),
+          const BottomNavigationBarItem(
+            icon: Icon(Icons.campaign),
+            label: 'Spoof/Spam',
           ),
           BottomNavigationBarItem(
             icon: const Icon(Icons.folder),

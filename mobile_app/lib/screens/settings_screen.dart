@@ -2700,14 +2700,6 @@ class _AboutPopupState extends State<_AboutPopup>
 
   static const List<DevProfile> _devProfiles = [
     DevProfile(
-      name: 'Senape3000',
-      role: 'Original author of the EvilCrowRF-V2 firmware & app (Sleazy Crow is based on it)',
-      githubUrl: 'https://github.com/Senape3000',
-      donateUrl: 'https://ko-fi.com/senape3000',
-      avatarAsset: 'assets/images/Senape3000_LOGO_resize.png',
-      fallbackIcon: Icons.code,
-    ),
-    DevProfile(
       name: 'DaGromflomite',
       role: 'Sleazy Crow fork maintainer',
       githubUrl: 'https://github.com/DaGromflomite/SleazyCrow',
@@ -2718,6 +2710,12 @@ class _AboutPopupState extends State<_AboutPopup>
   ];
 
   static const List<_ContributorCredit> _contributors = [
+    _ContributorCredit(
+      name: 'Senape3000',
+      description: 'EvilCrowRF-V2 firmware & app that Sleazy Crow forked from',
+      githubUrl: 'https://github.com/Senape3000',
+      nameColor: Color(0xFFFCBC4B),
+    ),
     _ContributorCredit(
       name: 'joelsernamoreno',
       description: 'Hardware design, original firmware, project idea & community',
@@ -2918,6 +2916,28 @@ class _AboutPopupState extends State<_AboutPopup>
                       ),
                     );
                   }),
+                ),
+              ),
+              // Quiet, always-visible support line (same link as the maintainer's
+              // donate button, surfaced so it's seen without swiping the dev cards).
+              Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: TextButton.icon(
+                  onPressed: () =>
+                      _launchUrl('https://buymeacoffee.com/dagromflomite'),
+                  icon: const Icon(Icons.local_cafe,
+                      size: 15, color: AppColors.goldAccent),
+                  label: const Text('Buy me a coffee',
+                      style: TextStyle(
+                          fontSize: 12,
+                          color: AppColors.goldAccent,
+                          fontWeight: FontWeight.w600)),
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 6),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
                 ),
               ),
             ],

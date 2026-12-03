@@ -72,11 +72,16 @@ public:
                              ((uint32_t)pp_reverse8(b[1]) << 8) |
                              pp_reverse8(b[0]);
         uint8_t btn = (pp_reverse8(b[7]) & 0xF0) >> 4;
+        // Discriminator: low byte of the fob serial is echoed in the decrypted
+        // plaintext (bits 23..16). Validate it so a wrong key out of a large
+        // keystore cannot win on the 4-bit button alone. (Matches upstream.)
+        uint8_t serialLsb = pp_reverse8(b[4]);
 
         for (size_t i = 0; i < pp::Keystore::count(); i++) {
             const pp::MfKey* mk = pp::Keystore::get(i);
             uint32_t plain = keeloq::decrypt(encrypted, mk->key);
             if (((plain >> 28) & 0x0F) != btn) continue;
+            if (((plain >> 16) & 0xFF) != serialLsb) continue;
 
             uint16_t newCnt = (uint16_t)((in.counter + (uint32_t)delta) & 0xFFFF);
             uint32_t newPlain = (plain & 0xFFFF0000u) | newCnt;  // keep btn + middle
@@ -119,66 +124,81 @@ public:
             if (DURATION_DIFF(duration, t.te_short) > t.te_delta) return false;
             parserStep_ = StepCheckPreamble;
             headerCount_ = 1;
+            teLast_ = duration;
             bufIdx_ = 0;
             memset(rawBuf_, 0, sizeof(rawBuf_));
             decodeCountBit_ = 0;
             break;
 
+        // Faithful port of kia_v3_v4 feed CheckPreamble (upstream): preamble is
+        // short HIGH/LOW pairs (counted on the LOW after a short HIGH); the sync
+        // is a 1000..1500us pulse whose LEVEL selects the version (HIGH=V4,
+        // LOW=V3). The old code counted every short and only tested sync on a
+        // non-short pulse, which missed V3's LOW sync framing.
         case StepCheckPreamble:
-            if (DURATION_DIFF(duration, t.te_short) <= t.te_delta) {
-                headerCount_++;
-            } else if (headerCount_ >= 8) {
-                // Sync pulse: duration between 1000-1500µs
-                if (duration >= 1000 && duration <= 1500) {
-                    if (level) {
-                        isV3Sync_ = false;  // V4
-                    } else {
-                        isV3Sync_ = true;   // V3
-                    }
-                    parserStep_ = StepCollectRawBits;
+            if (level) {
+                if (DURATION_DIFF(duration, t.te_short) <= t.te_delta) {
+                    teLast_ = duration;
+                } else if (isSync(duration) && headerCount_ >= 8) {
+                    isV3Sync_ = false;                 // V4
+                    startCollect();
                 } else {
                     parserStep_ = StepReset;
                 }
             } else {
-                parserStep_ = StepReset;
+                if (isSync(duration)) {
+                    if (headerCount_ >= 8) { isV3Sync_ = true; startCollect(); }  // V3
+                    else parserStep_ = StepReset;
+                } else if (DURATION_DIFF(duration, t.te_short) <= t.te_delta &&
+                           DURATION_DIFF(teLast_, t.te_short) <= t.te_delta) {
+                    headerCount_++;
+                } else if (duration > 1500) {
+                    parserStep_ = StepReset;
+                }
             }
             break;
 
+        // Faithful port of CollectRawBits: short HIGH = 0, long HIGH = 1; a sync
+        // pulse (either level) or a LOW > 1500us ends the burst. V3's inverted
+        // bytes are flipped in processBuffer.
         case StepCollectRawBits:
             if (level) {
-                // PWM: short HIGH = 0, long HIGH = 1
-                if (DURATION_DIFF(duration, t.te_short) <= t.te_delta) {
-                    if (bufIdx_ < 68) {
-                        // Bit 0
-                        bufIdx_++;
-                    }
-                    decodeCountBit_++;
-                } else if (DURATION_DIFF(duration, t.te_long) <= t.te_delta) {
-                    if (bufIdx_ < 68) {
-                        rawBuf_[bufIdx_ / 8] |= (1 << (7 - (bufIdx_ % 8)));
-                        bufIdx_++;
-                    }
-                    decodeCountBit_++;
-                } else if (duration >= 1000) {
-                    // Next sync or end
-                    if (bufIdx_ >= 68) {
-                        return processBuffer();
-                    }
+                if (isSync(duration)) {
                     parserStep_ = StepReset;
+                    return finishBuffer();
+                } else if (DURATION_DIFF(duration, t.te_short) <= t.te_delta) {
+                    addRawBit(false);
+                } else if (DURATION_DIFF(duration, t.te_long) <= t.te_delta) {
+                    addRawBit(true);
                 } else {
                     parserStep_ = StepReset;
                 }
             } else {
-                // LOW pulse — check for long gap (end of frame)
-                if (duration > t.te_long * 3) {
-                    if (bufIdx_ >= 68) {
-                        return processBuffer();
-                    }
+                if (isSync(duration) || duration > 1500) {
                     parserStep_ = StepReset;
+                    return finishBuffer();
                 }
             }
             break;
         }
+        return false;
+    }
+
+    static bool isSync(uint32_t d) { return d > 1000 && d < 1500; }
+    void startCollect() {
+        parserStep_ = StepCollectRawBits;
+        bufIdx_ = 0;
+        memset(rawBuf_, 0, sizeof(rawBuf_));
+    }
+    void addRawBit(bool bit) {
+        if (bufIdx_ < 72) {   // rawBuf_ is 9 bytes
+            if (bit) rawBuf_[bufIdx_ / 8] |= (uint8_t)(1 << (7 - (bufIdx_ % 8)));
+            else     rawBuf_[bufIdx_ / 8] &= (uint8_t)~(1 << (7 - (bufIdx_ % 8)));
+            bufIdx_++;
+        }
+    }
+    bool finishBuffer() {
+        if (bufIdx_ >= 68) return processBuffer();
         return false;
     }
 
@@ -226,13 +246,17 @@ private:
                              ((uint32_t)pp_reverse8(b[1]) << 8) |
                              pp_reverse8(b[0]);
 
-        // Extract serial: bytes 4-7
-        uint32_t serial = ((uint32_t)(pp_reverse8(b[7]) & 0xF0) << 20) |
+        // Extract serial (28-bit) and button from bytes 4..7 — faithful to
+        // upstream kia_v3_v4 frame_fields: the serial's top byte is the HIGH
+        // nibble of b[7] *masked then bit-reversed* (<<24), NOT reverse-then-mask.
+        // The old code reverse-then-masked and shifted 20, which put the button
+        // nibble into the serial's top nibble (serial came out = button|...).
+        uint32_t serial = ((uint32_t)pp_reverse8((uint8_t)(b[7] & 0xF0)) << 24) |
                           ((uint32_t)pp_reverse8(b[6]) << 16) |
                           ((uint32_t)pp_reverse8(b[5]) << 8) |
                           pp_reverse8(b[4]);
 
-        // Button from byte 7
+        // Button = high nibble of the bit-reversed b[7].
         uint8_t btn = (pp_reverse8(b[7]) & 0xF0) >> 4;
 
         result_.serial = serial;
@@ -244,10 +268,15 @@ private:
         // No KIA key is shipped; the operator loads it (authorized testing).
         result_.counter = 0;
         result_.canEmulate = false;
+        uint8_t serialLsb = pp_reverse8(b[4]);
         for (size_t i = 0; i < pp::Keystore::count(); i++) {
             const pp::MfKey* mk = pp::Keystore::get(i);
             uint32_t decrypted = keeloq::decrypt(encrypted, mk->key);
-            if (((decrypted >> 28) & 0x0F) == btn) {
+            // Require BOTH the 4-bit button AND the 8-bit serial-LSB echo to match,
+            // so a wrong key from a large keystore can't be picked on the button
+            // nibble alone (which left the recovered counter garbage). (Upstream.)
+            if ((((decrypted >> 28) & 0x0F) == btn) &&
+                (((decrypted >> 16) & 0xFF) == serialLsb)) {
                 result_.counter = decrypted & 0xFFFF;
                 result_.canEmulate = true;
                 break;

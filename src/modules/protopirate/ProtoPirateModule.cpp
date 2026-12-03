@@ -22,9 +22,9 @@
 StackType_t ProtoPirateModule::taskStack_[ProtoPirateModule::TASK_STACK_SIZE];
 StaticTask_t ProtoPirateModule::taskTcb_;
 
-// Static allocation for the dedicated file-load task
-StackType_t ProtoPirateModule::loadStack_[ProtoPirateModule::LOAD_STACK_SIZE];
-StaticTask_t ProtoPirateModule::loadTcb_;
+// The dedicated file-load task is created DYNAMICALLY (see header) so its 12 KB
+// stack lives on the heap and is only reserved while a load is running — this
+// frees early-boot static DRAM for the WiFi-enabled build.
 char ProtoPirateModule::loadPath_[128];
 volatile bool ProtoPirateModule::loadBusy_ = false;
 
@@ -52,11 +52,12 @@ bool ProtoPirateModule::loadSubFileAsync(const char* filePath) {
     loadBusy_ = true;
     strncpy(loadPath_, filePath, sizeof(loadPath_) - 1);
     loadPath_[sizeof(loadPath_) - 1] = '\0';
-    // Pinned to Core 1 (APP core), like the other RF tasks.
-    TaskHandle_t h = xTaskCreateStaticPinnedToCore(
-        loadFileTask, "PPFileLoad", LOAD_STACK_SIZE, nullptr, 2,
-        loadStack_, &loadTcb_, 1);
-    if (h == nullptr) {
+    // Pinned to Core 1 (APP core), like the other RF tasks. Dynamic allocation:
+    // LOAD_STACK_SIZE is in bytes (ESP-IDF's xTaskCreate stack-depth unit).
+    TaskHandle_t h = nullptr;
+    BaseType_t ok = xTaskCreatePinnedToCore(
+        loadFileTask, "PPFileLoad", LOAD_STACK_SIZE, nullptr, 2, &h, 1);
+    if (ok != pdPASS || h == nullptr) {
         loadBusy_ = false;
         ESP_LOGE(TAG, "loadSubFileAsync: failed to create task");
         return false;
@@ -278,6 +279,34 @@ void ProtoPirateModule::processLoop() {
     ESP_LOGI(TAG, "Decode task exiting (signals captured: %lu)", (unsigned long)signalCount_);
 }
 
+// Feed a single pulse to every decoder and record any decode in history.
+// Shared by the buffered path (feedSamplesToDecoders) and the streaming
+// loadSubFile path, so both behave identically.
+bool ProtoPirateModule::feedOneSample(bool level, uint32_t duration) {
+    bool anyDecoded = false;
+    for (auto& d : decoders_) {
+        bool decoded = d->feed(level, duration);
+        if (decoded) {
+            anyDecoded = true;
+            PPDecodeResult result = d->getResult();
+            result.frequency = activeFrequency_;
+
+            ESP_LOGI(TAG, "Decoded: %s (data=0x%llX, serial=%u, btn=%u)",
+                     result.protocolName ? result.protocolName : "?",
+                     result.data, result.serial, result.button);
+
+            if (xSemaphoreTake(mutex_, pdMS_TO_TICKS(50)) == pdTRUE) {
+                bool isNew = history_.add(result, (uint32_t)(millis()));
+                xSemaphoreGive(mutex_);
+                if (isNew) notifyDecodeResult(result);
+            }
+
+            d->reset();
+        }
+    }
+    return anyDecoded;
+}
+
 void ProtoPirateModule::feedSamplesToDecoders(const std::vector<unsigned long>& samples) {
     // Samples alternate: HIGH duration, LOW duration, HIGH, LOW, ...
     bool level = true;  // First sample is HIGH
@@ -285,32 +314,7 @@ void ProtoPirateModule::feedSamplesToDecoders(const std::vector<unsigned long>& 
 
     for (size_t i = 0; i < samples.size(); i++) {
         uint32_t duration = static_cast<uint32_t>(samples[i]);
-
-        for (auto& d : decoders_) {
-            bool decoded = d->feed(level, duration);
-            if (decoded) {
-                anyDecoded = true;
-                PPDecodeResult result = d->getResult();
-                result.frequency = activeFrequency_;
-
-                ESP_LOGI(TAG, "Decoded: %s (data=0x%llX, serial=%u, btn=%u)",
-                         result.protocolName ? result.protocolName : "?",
-                         result.data, result.serial, result.button);
-
-                // Add to history (with dedup)
-                if (xSemaphoreTake(mutex_, pdMS_TO_TICKS(50)) == pdTRUE) {
-                    bool isNew = history_.add(result, (uint32_t)(millis()));
-                    xSemaphoreGive(mutex_);
-
-                    if (isNew) {
-                        notifyDecodeResult(result);
-                    }
-                }
-
-                d->reset();
-            }
-        }
-
+        if (feedOneSample(level, duration)) anyDecoded = true;
         level = !level;
     }
 
@@ -414,7 +418,7 @@ bool ProtoPirateModule::saveRawCapture(const std::vector<unsigned long>& samples
 void ProtoPirateModule::notifyDecodeResult(const PPDecodeResult& result) {
     // Build binary notification packet for BLE
     // Format: [MSG_PP_DECODE_RESULT][protocolNameLen:1][protocolName...][data:8][data2:8]
-    //         [serial:4][button:1][counter:4][dataBits:1][encrypted:1][crcValid:1]
+    //         [serial:4][button:1][counter:4][dataBits:1][encrypted:1][crcValid:1][canEmulate:1]
     uint8_t buf[64];
     size_t pos = 0;
 
@@ -454,6 +458,12 @@ void ProtoPirateModule::notifyDecodeResult(const PPDecodeResult& result) {
 
     // crcValid (1 byte)
     buf[pos++] = result.crcValid ? 1 : 0;
+
+    // canEmulate (1 byte) — the REAL per-decode TX capability, so the app offers
+    // emulate iff this signal can actually be re-transmitted. Reflects key-gated
+    // cases (Kia V3/V4, StarLine) and decode-only protocols, which a static
+    // name list on the app side cannot know. Appended last for back-compat.
+    buf[pos++] = result.canEmulate ? 1 : 0;
 
     ClientsManager::getInstance().notifyAllBinary(
         NotificationType::SignalDetected, buf, pos);
@@ -500,6 +510,7 @@ bool ProtoPirateModule::sendHistoryEntry(int index) {
     buf[pos++] = result.dataBits;
     buf[pos++] = result.encrypted ? 1 : 0;
     buf[pos++] = result.crcValid ? 1 : 0;
+    buf[pos++] = result.canEmulate ? 1 : 0;  // real per-decode TX capability (appended last)
 
     ClientsManager::getInstance().notifyAllBinary(
         NotificationType::SignalDetected, buf, pos);
@@ -545,8 +556,11 @@ bool ProtoPirateModule::loadSubFile(const char* filePath) {
 
     if (!parser.parseHeader(filePath, header)) {
         ESP_LOGE(TAG, "loadSubFile: failed to parse header of %s", filePath);
+        Serial.printf("LOADSUB hdr-fail %s\n", filePath);
         return false;
     }
+    Serial.printf("LOADSUB open %s freq=%u preset=%s\n",
+                  filePath, header.frequency, header.preset.c_str());
 
     ESP_LOGI(TAG, "loadSubFile: %s  freq=%u Hz  preset=%s",
              filePath, header.frequency, header.preset.c_str());
@@ -557,62 +571,48 @@ bool ProtoPirateModule::loadSubFile(const char* filePath) {
         activeFrequency_ = (float)header.frequency / 1000000.0f;
     }
 
-    // Collect samples from the .sub file, but CAP the count: a big RAW sweep
-    // (e.g. a 100 KB Tesla file ≈ 25k pulses) would grow this vector past the
-    // free heap and throw bad_alloc. Decoders identify a protocol from the
-    // start of the signal, so the first MAX_LOAD_SAMPLES pulses are plenty.
-    static constexpr size_t MAX_LOAD_SAMPLES = 8192;  // 32 KB, well within heap
-    std::vector<unsigned long> samples;
-    samples.reserve(MAX_LOAD_SAMPLES);
+    // Stream the .sub pulses STRAIGHT into the decoders, one at a time, instead
+    // of buffering them into a vector. The decoders are state machines that
+    // consume pulse-by-pulse (exactly like the live ISR RX path), so this needs
+    // only O(1) memory and never allocates a big block — removing both the old
+    // bad_alloc risk AND the 2048-pulse cap that made frames located later in a
+    // long capture (e.g. a repeated-press x4/x10 recording, or one with a noisy
+    // lead-in) never decode. Level alternates by position (even=HIGH, odd=LOW),
+    // matching how feedSamplesToDecoders feeds ISR captures.
+    for (auto& d : decoders_) d->reset();
     size_t totalPulses = 0;
-    bool capped = false;
+    size_t fedPulses = 0;
+    bool level = true;
+    uint32_t first4[4] = {0,0,0,0};
+    size_t histBefore = history_.getCount();
 
     parser.streamRawData(filePath, [&](int32_t duration_us, bool pinState) {
-        // streamRawData emits SIGNED durations (+HIGH, -LOW). Store the ABSOLUTE
-        // value of EVERY pulse so the HIGH/LOW alternation is preserved by position
-        // (even=HIGH, odd=LOW), exactly as feedSamplesToDecoders expects.
-        // BUGFIX: the old code did `if (duration_us > 0)`, which DROPPED every LOW
-        // pulse and fed the decoders a mangled half-signal — so Load-.sub never
-        // actually decoded anything.
         (void)pinState;
-        if (samples.size() < MAX_LOAD_SAMPLES) {
-            uint32_t mag = (duration_us < 0) ? (uint32_t)(-duration_us)
-                                             : (uint32_t)duration_us;
-            if (mag > 0) samples.push_back((unsigned long)mag);
-        } else {
-            capped = true;
-        }
         totalPulses++;
+        uint32_t mag = (duration_us < 0) ? (uint32_t)(-duration_us)
+                                         : (uint32_t)duration_us;
+        if (mag == 0) return;              // skip zero-length pulses
+        if (fedPulses < 4) first4[fedPulses] = mag;
+        feedOneSample(level, mag);
+        level = !level;
+        fedPulses++;
     });
-    if (capped) {
-        ESP_LOGW(TAG, "loadSubFile: %s has %zu pulses; capped at %zu for decode",
-                 filePath, totalPulses, MAX_LOAD_SAMPLES);
-    }
 
-    if (samples.size() < 20) {
-        ESP_LOGW(TAG, "loadSubFile: too few samples (%zu) in %s", samples.size(), filePath);
+    Serial.printf("LOADSUB collected total=%zu fed=%zu\n", totalPulses, fedPulses);
+    if (fedPulses < 20) {
+        ESP_LOGW(TAG, "loadSubFile: too few samples (%zu) in %s", fedPulses, filePath);
         return false;
     }
 
-    // Log first 16 pulses for diagnostics
-    char dbg[160];
-    int pos = 0;
-    size_t n = std::min(samples.size(), (size_t)16);
-    for (size_t i = 0; i < n && pos < 150; i++) {
-        pos += snprintf(dbg + pos, sizeof(dbg) - pos, "%s%lu",
-                        (i % 2 == 0) ? "+" : "-",
-                        samples[i]);
-    }
-    ESP_LOGI(TAG, "loadSubFile: %zu samples, pulses: %s%s",
-             samples.size(), dbg, samples.size() > 16 ? "..." : "");
+    Serial.printf("LOADSUB samples=%zu first=%lu,%lu,%lu,%lu\n", fedPulses,
+                  (unsigned long)first4[0], (unsigned long)first4[1],
+                  (unsigned long)first4[2], (unsigned long)first4[3]);
+    Serial.printf("LOADSUB decoded=%d (history %u->%u)\n",
+                  (int)(history_.getCount() - histBefore),
+                  (unsigned)histBefore, (unsigned)history_.getCount());
 
-    // Feed to decoders exactly as we do for ISR-captured signals
-    feedSamplesToDecoders(samples);
-
-    // Check if any decoder found a match (getResult has valid data)
-    // We look for results that were already notified during feedSamplesToDecoders
     ESP_LOGI(TAG, "loadSubFile: analysis complete for %s (%zu pulses processed)",
-             filePath, samples.size());
+             filePath, fedPulses);
 
     return true;
 }
@@ -905,7 +905,13 @@ bool ProtoPirateModule::forwardSelfTest(char* msg, size_t msgLen) {
         uint64_t data = 0;
         for (int k = 0; k < 8; k++) data |= (uint64_t)b[k] << (56 - 8 * k);
 
-        size_t saved = pp::Keystore::count();
+        // Isolate the keystore to ONLY our test key: the decoder/forward now
+        // validate button + serial-LSB, but with ~190 embedded keys loaded a
+        // wrong key could still collide on those 12 bits and be picked first.
+        // A unit test must exercise the code, not the embedded key set.
+        std::vector<pp::MfKey> savedKeys;
+        for (size_t i = 0; i < pp::Keystore::count(); i++) savedKeys.push_back(*pp::Keystore::get(i));
+        pp::Keystore::clear();
         pp::Keystore::add("__selftest__", K, 1);
 
         PPDecodeResult in;
@@ -949,7 +955,8 @@ bool ProtoPirateModule::forwardSelfTest(char* msg, size_t msgLen) {
                 }
             }
         }
-        pp::Keystore::truncate(saved);
+        pp::Keystore::clear();
+        for (const auto& k : savedKeys) pp::Keystore::add(k.name, k.key, k.learning);
         snprintf(kia, sizeof(kia), "Kia %u->%u %s",
                  (unsigned)cnt, (unsigned)fwdCnt, ok ? "PASS" : "FAIL");
         allOk = allOk && ok;
@@ -969,8 +976,15 @@ bool ProtoPirateModule::forwardSelfTest(char* msg, size_t msgLen) {
                 }
                 return false;
             };
-            uint64_t key1 = 0x0123456789ABCDEULL;
-            uint16_t key2 = 0x55AA;
+            // REAL confirmed capture: IMPORTS/FORD/2008_Focus_Lock.sub, KAT
+            // ground truth sn=4306BE50 btn=1 cnt=877F. The former synthetic seed
+            // (0x0123456789ABCDE / header 0x00) forced the first transmitted bit
+            // to 1 — a frame no real Ford fob sends (every real Ford frame has
+            // header 0x55, first tx bit 0), so it never round-tripped. All 7 real
+            // FORD captures round-trip the full forward chain; the fob is fine, the
+            // old test vector was fake (violated the no-fake-test-vectors rule).
+            uint64_t key1 = 0x556C29917F3FF82FULL;
+            uint16_t key2 = 0x6DD2;
             uint32_t ser0 = 0, cnt0 = 0; uint8_t btn0 = 0; bool crc0 = false;
             PPFordV0::decodeFields(key1, key2, ser0, btn0, cnt0, crc0);
 

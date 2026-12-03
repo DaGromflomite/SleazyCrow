@@ -8,6 +8,203 @@ Baseline: everything below is on top of the published **v1.2.0-beta** firmware +
 
 ---
 
+## nRF24 jammer — default strategy switched to packet flooding (clone-chip compatibility) (2026-12-02)
+
+**Problem (root cause of "jammer does nothing" complaints):** every jam mode defaulted to **CW
+(constant carrier, CONT_WAVE + PLL_LOCK)**. CW only radiates on a **genuine Nordic nRF24L01+**; the
+counterfeit clones (Si24R1 etc.) common on cheap E01-ML01 modules accept the `CONT_WAVE` register
+bit over SPI but emit **nothing**. So owners of clone modules had a jammer that transmitted zero RF
+by default. Bench-confirmed (HackRF One, controlled on/off at a clean channel 2.503 GHz): clone
+module CW = **1.00×** (noise floor, no output); packet flood = real RF.
+
+**Fix (firmware only — no app change needed):**
+- `NrfJammer::setDefaults()` → **`useFlooding = 1` for all 12 modes** (was CW). Packet flooding uses
+  ordinary PTX, which works on **every** nRF24 variant, genuine or clone.
+- `NRF_JAM_CFG_VERSION` **4 → 5** so already-flashed units discard the old CW config and adopt the
+  new flood default on next boot.
+- Single-channel flood now **streams continuously** (CE held HIGH, FIFO refilled on every empty slot,
+  3 ms floor) instead of the 3-packet burst-and-return used for hopping modes — much higher duty
+  cycle on a stationary target.
+- **CW remains fully available** per mode (the app's "Data Flooding" toggle → off). Doc/comments note
+  CW needs a genuine Nordic chip. CW code path is unchanged → no regression for genuine-chip users.
+
+**Bench result (clone module, Single Channel @2.503 GHz, same -g30 capture):**
+| Config | mean ratio vs off | max |
+|---|---|---|
+| Old CW default | 1.00× (nothing) | — |
+| Old burst-flood | 1.33× | 7 |
+| **New flood default + streaming** | **2.49×** | 11 |
+
+Spectrum analyzer (RX) was and remains fine (tracked HackRF carriers at CH50/CH10 exactly) — the
+nRF chip/SPI/antenna are healthy; only the clone's CW/PA are limited. A **genuine Nordic PA+LNA
+module** is still needed for a *strong* jammer; that's a hardware swap, out of firmware scope.
+
+---
+
+## BLE spam — long-run sustained Android flood: equilibrium found + watch cards + app button (2026-11-29)
+
+**Authorized security testing only.** The BLE pairing-popup flood now **sustains indefinitely**
+against Android's Fast Pair anti-spam filter, and the app has a push-to-start/stop long-run button.
+
+**The mechanism — duty-cycle pacing.** Android's FastPairCache spoofing detector is an *adaptive*
+per-phone rate/reputation accumulator: a continuous flood fires popups for ~60–90 s then gets
+locked out. New global pacing (`setPacing(burstSec,quietSec)`, `0x7A` bytes 6–7) advertises for
+`burst` then goes radio-silent for `quiet`, repeating — the pause lets the accumulator decay so it
+never trips.
+
+**Bench result (real Pixel, clean-reputation = fresh-victim phone):**
+| Mode | Config | Popups | Blocks | Window |
+|---|---|---|---|---|
+| **Watch fixed cast `0x0B`** | cast 3, 50 s on / 30 s off | **117 (7.8/min)** | **0** | 15 min |
+| Earbud fixed cast `0x07` | cast 3, 50 s on / 30 s off | 88 (5.5/min) | 0 | 15 min |
+
+Both are indefinite (zero blocks across 15 min, popups in every 30 s bucket). **Watch cards win**
+(~42 % higher rate). Caveat: "indefinite" is **per fresh phone**; an already-spammed phone's
+reputation stays elevated and trips ~6 min. Rotating modes (`0x09`/`0x0A`) trip fast (~35 s) —
+variety is the trigger, so the sustained path is a **fixed small cast + pacing**.
+
+**New firmware attacks:** `0x0A` rolling watch, `0x0B` **fixed watch cast** (universal Fast Pair
+watch models — TAG Heuer, TicWatch — that render on every GMS Android, not Samsung-only).
+`buildVirtualDevices()` is now pool-selectable (earbuds for `0x07`, watches for `0x0B`).
+
+**App:** BLE Spam tab gains a **"Long-run Android (sustained)"** card — Watch/Earbud choice +
+push-to-start/stop, wiring the bench-proven equilibrium params (`0x7A` tune then `0x77` start, Stop
+also resets pacing). Release APK built + installed + launch-verified on the Pixel.
+
+**Self-exclusion (protect the Crow-linked phone):** the flood is non-connectable broadcast adv, so
+the radio cannot skip one phone — the operator's own Crow-linked Android gets the pop-ups too, and BT
+can't be turned off (that's the Crow link). Fix is receiver-side and **bench-proven** on a real
+Pixel: the Fast Pair half-sheet is drawn by GMS as `HalfSheetActivity` (an overlay window, NOT a
+posted notification), and it is gated by the GMS **"Devices" notification category** (which holds
+**"Devices within reach"**). Three-phase test with clean reputation each phase: category ON →
+half-sheet visible (TicWatch card on screen), 5–7 half-sheet decisions; category **OFF → 0
+HalfSheetActivity windows across 10 samples, 0 decisions, phone clean** while the flood kept running;
+ON again → pops return (52 half-sheet windows / 10 samples). The flood is unaffected throughout.
+
+Delivery: a **"Protect this phone"** dialog on Start and a re-enable reminder on Stop, wired into
+**every Android flood** (`_isAndroidFlood`: Fast Pair `0x03`/`0x07`/`0x09`, watch `0x0A`/`0x0B`,
+Samsung `0x05`) — not just long-run. The **"Open notification settings"** button deep-links via
+`android.settings.APP_NOTIFICATION_SETTINGS` for `com.google.android.gms` (renders reliably from a
+third-party app). **Bug fixed:** the first attempt deep-linked to the GMS Fast-Pair settings activity
+(`...SAVED_DEVICES_SETTING` → `DevicesListSilkActivity`), which **opens a black window** when launched
+by a third-party app (it only renders inside Google-settings navigation) — replaced with the
+notification-settings route. Native `openFastPairSettings` in `MainActivity.kt` (uid fallback, then
+Bluetooth settings). (Apple/iOS N/A — the Crow app can't run on iOS, so the control phone is never
+the Apple target.) Verified end-to-end on the Pixel: Fast Pair card → dialog → button opens the GMS
+notifications page (no black window). Harness `tools/blespam-sustain/exclusion_test.py`.
+
+**Per-phone cooldown reset ("looks broken" fix):** Android's per-device FastPairCache reputation
+means a repeatedly self-tested phone stops popping *even with notifications on* — not a bug, and no
+other phone is affected, but it looks broken to a non-reader. Bench-proven: flooding the operator's
+own phone saturates it (0 half-sheets with everything on), and **force-stopping GMS clears it → 40
+half-sheets in the next flood** (GMS + Nearby scanner auto-revive in ~15 s, no BT toggle needed). An
+app can't force-stop GMS (system perm), so the **"Flood stopped"** dialog now carries a **"Reset this
+phone's pop-ups"** button + plain-English explanation; it deep-links to `APPLICATION_DETAILS_SETTINGS`
+for `com.google.android.gms` (Force stop one tap away). Native `openGmsAppInfo` in `MainActivity.kt`.
+Verified end-to-end on the Pixel: Fast Pair → Start flood (JBL half-sheet popped) → Stop → "Flood
+stopped" dialog → Reset button → GMS App-info/Force-stop page.
+
+**Samsung (Galaxy Tab SM-X238U, One UI 8.5 / Android 16) — pentest, 5 automated rounds (2026-11-30):**
+Samsung runs Google Fast Pair and is **more exposed than the Pixel**. The universal watch cards
+(`0x0B`) and earbuds (`0x07`) pop the real Fast Pair half-sheet (visually confirmed) once the scanner
+is active; Samsung's own EasySetup (`0x05`) rejects our stale model ids as "Unknown Device" and is
+irrelevant since Fast Pair already works. **Filter reverse-engineered: a distinct-device / variety
+clamp at EXACTLY 4** — cast 3–4 sustain flat indefinitely, cast 5/6 and rolling (`0x0A`) trip in <1
+min. It is **not** a rate limiter (continuous holds flat; pacing only lowers the rate; variety trips
+it) — same mechanism as the Pixel. **Optimal: watch cards `0x0B`, cast 4, dwell 2 s, continuous =
+~10 pop-ups/min, flat, indefinite** (dwell sweep: 4 s→8.5, 2 s→10, 1 s→6.1; watch 10 > earbud 6).
+Serial: `0x7A [iv20, cast4, var0, dwell2, cd45, 0, 0]` then `0x77 0x0B`. The ~7-min "dead start" in
+the 20/25-min validations is the GMS force-stop scanner-wake lag (measurement artifact; real-world
+pops immediately — confirmed 13–15 min dead-flat at 10/min once active). Harnesses + full log:
+`tools/blespam-sustain/sam_r1..r5*.py`, `sam_research.log`. (Pinned follow-up: attended dismiss-effect
+test — does closing pop-ups change the rate.)
+
+**Methodology note:** valid sustain measurement requires a *clean* FastPairCache per run (force-stop
+GMS) + reviving the Nearby scanner (BT toggle) + a warmup check — otherwise a dead scanner or
+inherited reputation gives false nulls / false short trips. Harnesses + logs in
+`tools/blespam-sustain/`.
+
+---
+
+## BLE spam — Fast Pair rolling-identity sustained stealth (`0x09`) (2026-11-29)
+
+**Authorized security testing only.** Adds a new BLE pop-up attack, `ATTACK_FASTPAIR_ROLL`
+(`0x09`), that **sustains** the proven Fast Pair anti-spoofing bypass instead of letting it burst
+and die. Purely additive — no existing attack path (`0x01`–`0x08`) changed; clean `esp32dev`
+build (RAM 27.7 %, Flash 60.3 %).
+
+**Problem it solves.** The fixed-cast stealth mode (`0x07`) is the measured-best bypass
+(3 devices, 4 s jittered dwell → ~9.8 pop-ups/min at 0 blocks), but once each of its models has
+fired, every model is on Google's per-model re-show cooldown (~30–45 s) and the rate collapses to
+that cache's ~10/min ceiling. You can't load more models to outrun it: the **distinct-model clamp
+sits between 4 and 5** (≤4 clean, 5 re-trips `detected spoofing`). Enough to sustain = too many to
+stay hidden.
+
+**How `0x09` works — the two limits run on different clocks.** The clamp keys on distinct models
+on stage *at once/recently*; the cooldown keys on *each model's own* last appearance. So the mode
+keeps a **small cast (≤4) stable identities on air** — each aired **byte-for-byte like `0x07`**
+(one fixed random-static address + one genuine registered Fast Pair model + jittered dwell + ±25 %
+cadence jitter, same `mkFastpairModel()` packet builder) — and the instant an identity has dwelled
+long enough to fire, it **retires**: a brand-new fixed address + a fresh genuine model (random from
+a ~44-model pool, excluding anything seen within `cooldownSec`) takes the slot. New faces arrive
+faster than any model's cooldown expires → always a fresh popup, never a clamp trip, no plateau.
+Initial cast lifetimes are staggered so retirements don't bunch.
+
+**Genuine model pool.** Starts with the five proven-genuine `FASTPAIR_REAL` ids (Bose NC 700, JBL
+Buds Pro / Live 300TWS / Flip 6, Pixel Buds) plus ~39 high-entropy premium registered ids from the
+public Fast Pair device list (Sony WH/WF, Razer, Soundcore, Jabra, B&O, Audio-Technica, Galaxy,
+Beats, …). The mode self-validates against the scanner-verified logcat harness — any id that never
+fires is a dud to prune.
+
+**Tuning (reuses `0x7A`, backward-compatible).** `macHold` = cast size (default 3, keep ≤4),
+`dwellSec` = identity lifetime (default 4 s), new optional 5th byte `cooldownSec` = per-model
+re-show window (default 45 s), `intervalMs` = per-ad cadence. New API:
+`BleSpamModule::setCooldownSec()` / `cooldownSec()`.
+
+**Still needs:** on-phone scanner-verified acceptance run (logcat half-sheet count vs. blocks over
+a sustained window, via `harnesses/android_stealth_test.py`) to confirm it beats the fixed-cast
+~10/min ceiling at 0 blocks — the firmware is the experiment; the phone is the gate.
+
+---
+
+## ProtoPirate real-capture validation, upload-crash fix, app TX-capability sync (2026-11-21)
+
+**Authorized security testing only.** A full pass validating every shipped ProtoPirate
+decoder against real fob captures (KAT repo, with independent ground-truth decodes),
+fixing the decoders to match the real signals (never the reverse), killing a firmware
+crash in the upload path, and bringing the app's emulate capability in line with the firmware.
+
+**Decoders — 12/12 shipped protocols decode real captures (serial matches ground truth):**
+Ford V0 (4306BE50), Kia V0 (0DF8ABA0), Kia V1 (B444706E), Kia V3 (00C0ED06),
+Kia V4 (01C0ED06), Kia V5 (0440C016), Subaru (00CB715E), Suzuki V0 (01530242),
+Fiat V0 (54536200), VAG (0A2F9F3C), Chrysler/FCA (A11E7D24 + 4725BF79), PSA (725335).
+Each fix is a faithful re-port of the published decoder verified in Python against the
+real capture first, then in firmware. (Suzuki TS002 is a KAT-only extra, not a normal
+ProtoPirate protocol — intentionally not shipped.)
+
+**Firmware crash fixed — upload path (Guru Meditation / LoadProhibited).**
+A fast or desynced `.sub` upload over serial/BLE could panic the device inside
+`SD.open` (in the SPI SD-sector read of `open()`'s internal `stat()`). Root cause was
+*not* the SD code: `serialCommandTask` accumulated bytes into a fixed `buffer[512]`,
+and a few branches (the SDR-text accumulator, multi-byte raw commands) skipped the
+tail overflow guard while still appending, so a desynced stream could write past
+`buffer[511]` and stomp adjacent globals (the `sdspi` SPIClass). The corruption only
+surfaced later as a bogus-pointer crash in `SD.open`. Fixed with a hard bounds guard at
+the point of write, covering every branch. Verified on hardware: the fast-upload repro
+went from 2 panics to 0 across repeated runs, with no decode regression.
+
+**Streaming `loadSubFile`** feeds pulses one at a time into the decoders (O(1) memory),
+so frames deep inside long/noisy captures now decode (the old 2048-sample cap is gone).
+
+**App ↔ firmware TX-capability sync.** The firmware now serializes the real per-decode
+`canEmulate` flag in the decode-result (0xB5) and history-entry (0xB6) BLE packets, so
+the app offers "emulate" exactly when the signal can actually be re-transmitted —
+including key-gated cases (Kia V3/V4 needs a loaded KeeLoq key, StarLine needs a match)
+that a static name list cannot know. The app reads this optional trailing byte and falls
+back to a conservative static list only for older firmware.
+
+---
+
 ## VAG Type 3/4 decode fixed — full RF roundtrip (2026-11-17)
 
 **Authorized security testing only.** The last incomplete ProtoPirate item —

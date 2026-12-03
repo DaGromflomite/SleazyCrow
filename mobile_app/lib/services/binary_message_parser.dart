@@ -39,6 +39,9 @@ enum BinaryMessageType {
   // TPMS sniffer notifications (0xD8-0xD9)
   tpmsHit(0xD8),            // One decoded TPMS sensor (32-bit ID fingerprint)
   tpmsStatus(0xD9),         // TPMS sniffer status (active, freq, seen, packets)
+  // Spam / spoof broadcast status (0xDA; moved off 0xD8 which collided with tpmsHit)
+  spamStatus(0xDA),         // BLE/WiFi broadcast status (running, mode, count, counters)
+  bleSpamStatus(0xDB),      // BLE pop-up spam suite status (running, attack, packets)
   // OTA notifications (0xE0-0xE2)
   otaProgress(0xE0),        // OTA write progress
   otaComplete(0xE1),        // OTA finished successfully
@@ -1121,6 +1124,34 @@ class BinaryMessageParser {
             },
           };
 
+        // ── Spam / spoof broadcast status ──────────────────────
+        case BinaryMessageType.spamStatus:
+          // [0xDA][running:1][mode:1][count:1][bleCycles:4LE][wifiBeacons:4LE]
+          if (data.length < 12) return null;
+          return {
+            'type': 'SpamStatus',
+            'data': {
+              'running': data[1] != 0,
+              'mode': data[2],
+              'count': data[3],
+              'bleCycles': data[4] | (data[5] << 8) | (data[6] << 16) | (data[7] << 24),
+              'wifiBeacons': data[8] | (data[9] << 8) | (data[10] << 16) | (data[11] << 24),
+            },
+          };
+
+        // ── BLE pop-up spam suite status ───────────────────────
+        case BinaryMessageType.bleSpamStatus:
+          // [0xDB][running:1][attack:1][packets:4LE]
+          if (data.length < 7) return null;
+          return {
+            'type': 'BleSpamStatus',
+            'data': {
+              'running': data[1] != 0,
+              'attack': data[2],
+              'packets': data[3] | (data[4] << 8) | (data[5] << 16) | (data[6] << 24),
+            },
+          };
+
         // ── ProtoPirate notifications ──────────────────────────
 
         case BinaryMessageType.ppDecodeResult:
@@ -1463,7 +1494,9 @@ class BinaryMessageParser {
     return {'type': 'PPHistoryEntry', 'data': fields};
   }
 
-  /// Parse common PP data fields: [data:8][data2:8][serial:4][btn:1][cnt:4][bits:1][enc:1][crc:1] = 28 bytes
+  /// Parse common PP data fields:
+  /// [data:8][data2:8][serial:4][btn:1][cnt:4][bits:1][enc:1][crc:1] = 28 bytes,
+  /// plus an optional trailing [canEmulate:1] from current firmware (29 bytes).
   static Map<String, dynamic>? _parsePPDataFields(Uint8List data, int offset) {
     if (data.length < offset + 28) return null;
 
@@ -1494,7 +1527,7 @@ class BinaryMessageParser {
     bool encrypted = data[offset++] != 0;
     bool crcValid = data[offset++] != 0;
 
-    return {
+    final Map<String, dynamic> out = {
       'data': d,
       'data2': d2,
       'serial': serial,
@@ -1504,6 +1537,16 @@ class BinaryMessageParser {
       'encrypted': encrypted,
       'crcValid': crcValid,
     };
+
+    // canEmulate: optional trailing byte, sent by current firmware as the REAL
+    // per-decode TX capability (handles key-gated protocols the app can't infer
+    // from the name alone). When absent (older firmware), leave it unset so
+    // ProtoPirateResult falls back to its static _txCapableProtocols list.
+    if (data.length > offset) {
+      out['canEmulate'] = data[offset++] != 0;
+    }
+
+    return out;
   }
 
   /// Parse PP file list: [0xB9][count:1][{pathLen:1, path:pathLen, size:4LE}...]

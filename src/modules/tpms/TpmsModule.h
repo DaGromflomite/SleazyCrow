@@ -37,6 +37,10 @@ public:
 
     // Start sniffing on the given CC1101 module at freqMHz (315.0 US / 433.92 EU).
     bool start(int module = 0, float freqMHz = 315.0f);
+    // Both-antenna mode: one CC1101 per band, BOTH scanning at once — no choice
+    // between 315 and 433. Module 0 watches freqA, module 1 watches freqB; each
+    // still alternates FSK/OOK on its own band. One decode task drains both.
+    bool startBoth(float freqA = 315.0f, float freqB = 433.92f);
     void stop();
     bool isActive() const { return active_; }
 
@@ -69,6 +73,9 @@ private:
     volatile bool active_ = false;
     int           module_ = 0;
     float         freqMHz_ = 315.0f;
+    int           numRadios_ = 1;             // 1 = one band; 2 = both bands at once
+    int           modules_[2] = {0, 1};       // CC1101 module index per radio
+    float         freqs_[2]   = {315.0f, 433.92f};
     TaskHandle_t  taskHandle_ = nullptr;
 
     uint16_t packets_ = 0;   // TPMS-shaped pulse runs heard (reception confidence)
@@ -83,13 +90,17 @@ private:
     uint32_t pendingIds_[kPendingMax] = {0};
     uint32_t pendingAt_[kPendingMax] = {0};
     int pendingNext_ = 0;
-    // Confirmed generic IDs held ~1 s in case a validated frame shows they
-    // were a corrupted repeat of a decoded sensor.
+    // Generic (unknown-protocol) IDs are held briefly before being shown. If a
+    // validated protocol decode arrives in the hold window it clears them (they
+    // were jitter-corrupted repeats of that car — pre-burst phantoms); otherwise
+    // releaseHeld() surfaces them as a real unknown-protocol sensor.
     static constexpr int kHeldMax = 8;
+    static constexpr uint32_t kGenericHoldMs = 1200;
     uint32_t heldIds_[kHeldMax] = {0};
     uint32_t heldAt_[kHeldMax] = {0};
     uint32_t lastValidatedAt_ = 0;
     void releaseHeld();
+    void holdGeneric(uint32_t id, uint32_t now);
     int      recentCount_ = 0;
 
     bool seenRecently(uint32_t id);
