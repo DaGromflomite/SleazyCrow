@@ -66,6 +66,13 @@ static void setupCc1101Pins()
 
 // Global variables
 bool bleAdapterStarted = false;
+#ifdef ADV_WDT_SELFTEST
+// Self-test only (never compiled into a shipping build): raw NimBLE host hooks used to
+// INDUCE a wedge so the advertising self-heal watchdog can be positively verified.
+extern "C" int ble_gap_adv_stop(void);
+extern "C" int ble_gap_adv_active(void);
+#endif
+
 BleAdapter bleAdapter;
 
 // Device time (Unix timestamp in seconds, updated by time sync task)
@@ -593,6 +600,24 @@ void serialCommandTask(void* pvParameters) {
                     consumed = 1;
                     dumpSdSubHashes();
                 }
+#ifdef ADV_WDT_SELFTEST
+                else if (command == 0x1D) {
+                    // SELFTEST soft wedge: stop advertising once with no restart. The adv
+                    // watchdog must detect (ble_gap_adv_active()==0 while idle) and restart it.
+                    int before = ble_gap_adv_active();
+                    ble_gap_adv_stop();
+                    Serial.printf("SELFTEST 0x1D: adv_stop (was active=%d) — watchdog should restore\n", before);
+                    consumed = 1;
+                }
+                else if (command == 0x1E) {
+                    // SELFTEST hard wedge: tear NimBLE down. The watchdog's restart cannot
+                    // recover a deinited stack, so it must escalate to a controlled reboot.
+                    Serial.println("SELFTEST 0x1E: NimBLEDevice::deinit(true) — watchdog should reboot to heal");
+                    Serial.flush();
+                    NimBLEDevice::deinit(true);
+                    consumed = 1;
+                }
+#endif
 #if SDR_MODULE_ENABLED
                 // SDR text command mode: printable ASCII
                 // Accept text commands even when SDR is not yet active so
@@ -891,6 +916,12 @@ void setup()
     clients.addAdapter(&bleAdapter);
     bleAdapterStarted = true;
     ESP_LOGD(TAG, "BLE adapter initialized and added to clients.");
+
+    // BLE advertising self-heal watchdog (Core 0, low rate). Guarantees the control advert
+    // is always on air when the device is idle so the app can ALWAYS reconnect — no physical
+    // reset ever required, no matter what wedged the BLE stack. See BleAdapter::advWatchdogTask.
+    xTaskCreatePinnedToCore(BleAdapter::advWatchdogTask, "AdvWatchdog", 4096, nullptr, 1, nullptr, 0);
+    ESP_LOGD(TAG, "BLE advertising self-heal watchdog task created.");
 
     // Log initial heap state - baseline for comparison
     ESP_LOGI(TAG, "===== INITIAL HEAP STATE (using static task allocation) =====");

@@ -58,6 +58,65 @@ class QuickConnectWidget extends StatelessWidget {
           children.add(const SizedBox(height: 8));
         }
         
+        // Android BT-stack wedge recovery card. The Crow is fine (still
+        // advertising) but the phone's Bluetooth stack jammed and only an
+        // adapter cycle clears it. One tap tries it; if the OS blocks the app
+        // from toggling BT (Android 13+), flipping Bluetooth in quick settings
+        // triggers an automatic reconnect.
+        if (!bleProvider.isConnected && bleProvider.btStackWedged) {
+          children.add(
+            Card(
+              color: AppColors.warning,
+              child: Padding(
+                padding: const EdgeInsets.all(12.0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: const [
+                        Icon(Icons.bluetooth_disabled,
+                            color: AppColors.primaryText, size: 20),
+                        SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            "Bluetooth got stuck on your phone",
+                            style: TextStyle(
+                              color: AppColors.primaryText,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      "The Crow is fine — it's still broadcasting — but Android's "
+                      "Bluetooth needs a quick reset to reconnect. Tap below. If "
+                      "nothing happens, swipe down and toggle Bluetooth off and "
+                      "on; the app will reconnect by itself.",
+                      style: TextStyle(color: AppColors.primaryText),
+                    ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        onPressed: () => bleProvider.recoverBluetoothStack(),
+                        icon: const Icon(Icons.restart_alt),
+                        label: const Text('Reset Bluetooth'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.primaryText,
+                          foregroundColor: AppColors.warning,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+          children.add(const SizedBox(height: 12));
+        }
+
         // Status Message (only show when not connected)
         if (!bleProvider.isConnected && bleProvider.statusMessage.isNotEmpty) {
           children.add(
@@ -313,6 +372,10 @@ class QuickConnectWidget extends StatelessWidget {
         return l10n.connectingToKnownDevice;
       case 'disconnected':
         return l10n.disconnected;
+      case 'btStuck':
+        return 'Bluetooth needs a reset';
+      case 'btRecovering':
+        return 'Resetting Bluetooth…';
       case 'scanningForDevices':
         return l10n.scanningForDevices;
       case 'transmittingSignal':

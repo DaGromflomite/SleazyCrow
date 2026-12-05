@@ -415,6 +415,10 @@ class _ConnectTab extends StatelessWidget {
         return l10n.connectingToKnownDevice;
       case 'disconnected':
         return l10n.disconnected;
+      case 'btStuck':
+        return 'Bluetooth needs a reset';
+      case 'btRecovering':
+        return 'Resetting Bluetooth…';
       case 'scanningForDevices':
         return l10n.scanningForDevices;
       case 'transmittingSignal':

@@ -1,6 +1,17 @@
 {
   "firmware": [
     {
+      "version": "2.4.1",
+      "date": "2026-12-04",
+      "tag": "v2.4.1-beta",
+      "changes": [
+        {
+          "type": "fix",
+          "text": "Self-healing Bluetooth. After very heavy spam use the Crow's control radio could, rarely, stop advertising, so the app could no longer find it and the only fix was a physical reset. The Crow now watches its own advertising and, if it ever stalls, restarts it automatically within a couple of seconds (and reboots itself as a last resort). The app can always find and reconnect to the Crow again with no manual reset."
+        }
+      ]
+    },
+    {
       "version": "2.4.0",
       "date": "2026-12-02",
       "tag": "v2.4.0-beta",
@@ -307,6 +318,17 @@
     }
   ],
   "app": [
+    {
+      "version": "2.4.1",
+      "date": "2026-12-04",
+      "tag": "v2.4.1-beta",
+      "changes": [
+        {
+          "type": "fix",
+          "text": "Automatic Bluetooth recovery. Sometimes, after a lot of connecting and spamming, your phone's own Bluetooth could get stuck and the app would say it couldn't connect even though the Crow was perfectly fine. The app now recognises this, shows a clear 'reset Bluetooth' card instead of a dead-end error, and the instant you flip Bluetooth off and back on it reconnects to the Crow by itself, with no need to restart the app."
+        }
+      ]
+    },
     {
       "version": "2.4.0",
       "date": "2026-12-02",

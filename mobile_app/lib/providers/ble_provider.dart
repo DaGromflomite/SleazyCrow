@@ -58,6 +58,22 @@ class BleProvider extends ChangeNotifier {
   // "connection problem" warning forever and forced an app restart.
   bool _connecting = false;
 
+  // ── Android BT-stack wedge recovery (GATT_CONNECTION_TIMEOUT) ──
+  // Proven in the 8-hour / 715-cycle hardware stress test: ~once, the phone's
+  // OWN Bluetooth stack jammed (connect() kept timing out) while the Crow was
+  // perfectly healthy — a PC connected to it instantly at that moment. Plain
+  // connect/disconnect retries do NOT clear this; only cycling the Bluetooth
+  // adapter does. An app can't silently turn BT off on Android 13+, so the cure
+  // is: detect it, attempt a best-effort adapter cycle, tell the user to flip
+  // Bluetooth, and AUTO-RECONNECT the instant the adapter returns to ON — no app
+  // restart, no plugging into a PC.
+  bool btStackWedged = false;        // reactive: UI shows the recovery card
+  bool _recoveringStack = false;     // guard against overlapping recovery runs
+  bool _confirmingWedge = false;     // guard the confirmation scan
+  int _consecutiveStackTimeouts = 0; // reset on any successful connect
+  static const int _stackWedgeThreshold = 3;
+  BluetoothAdapterState _lastAdapterState = BluetoothAdapterState.unknown;
+
   // Callback for logging
   Function(String level, String message, {String? details})? _logCallback;
 
@@ -395,9 +411,33 @@ class BleProvider extends ChangeNotifier {
     // Listen to Bluetooth state changes
     _adapterStateSubscription?.cancel();
     _adapterStateSubscription = FlutterBluePlus.adapterState.listen((state) {
+      final prev = _lastAdapterState;
+      _lastAdapterState = state;
       if (state == BluetoothAdapterState.on) {
         // Don't show "Bluetooth enabled" message
         statusMessage = '';
+        // The adapter just came back ON. Either the user toggled Bluetooth to
+        // clear a stack wedge, or the OS recovered it. Reconnect to the Crow on
+        // our own — this is what makes the BT-stack wedge recover hands-off: the
+        // user only has to flip the toggle, the app does the rest.
+        final cameBack = prev == BluetoothAdapterState.off ||
+            prev == BluetoothAdapterState.turningOn ||
+            prev == BluetoothAdapterState.unknown;
+        if ((cameBack || btStackWedged) &&
+            !isConnected &&
+            !_userInitiatedDisconnect &&
+            !_connecting &&
+            _knownDeviceId != null) {
+          btStackWedged = false;
+          _consecutiveStackTimeouts = 0;
+          _autoReconnectAttempts = 0;
+          // Small delay so the stack finishes settling after turning on.
+          Timer(const Duration(milliseconds: 900), () {
+            if (!isConnected && !_userInitiatedDisconnect && !_connecting) {
+              quickConnect();
+            }
+          });
+        }
       } else if (state == BluetoothAdapterState.unknown ||
                  state == BluetoothAdapterState.turningOn) {
         // Transient at startup — not an error, don't flash "Bluetooth disabled"
@@ -795,6 +835,8 @@ class BleProvider extends ChangeNotifier {
         if (txCharacteristic != null && rxCharacteristic != null) {
           isConnected = true;
           _autoReconnectAttempts = 0; // healthy link; clear any reconnect backoff
+          _consecutiveStackTimeouts = 0; // healthy connect clears wedge tracking
+          btStackWedged = false;
           statusMessage = 'Connected to ${device.name}';
           _log('info', 'Successfully connected to device', details: 'Device: ${device.name} (${device.id})');
           
@@ -884,8 +926,118 @@ class BleProvider extends ChangeNotifier {
         statusMessage = 'Connection error: ${_friendlyBleError(e)}';
         notifyListeners();
       }
+      _noteStackOutcome(e);
     } finally {
       _connecting = false;
+    }
+  }
+
+  /// Count timeout-class connect failures. When they pile up, the phone's own
+  /// Bluetooth stack may be wedged (GATT_CONNECTION_TIMEOUT) rather than the Crow
+  /// being off. Confirm the difference the same way the bench test does — is the
+  /// Crow still advertising? — before declaring a wedge and offering recovery.
+  void _noteStackOutcome(Object e) {
+    final s = e.toString().toLowerCase();
+    final timeoutClass = s.contains('timed out') ||
+        s.contains('timeout') ||
+        s.contains('133') ||
+        s.contains('gatt') ||
+        s.contains('connection_timeout') ||
+        s.contains('not ready');
+    if (!timeoutClass) return;
+    _consecutiveStackTimeouts++;
+    if (_consecutiveStackTimeouts >= _stackWedgeThreshold &&
+        !btStackWedged &&
+        !_confirmingWedge) {
+      _confirmStackWedge();
+    }
+  }
+
+  /// The phone's only independent health check (mirrors the bench PC-connect
+  /// test): if the Crow is STILL advertising but connect() keeps timing out, the
+  /// fault is the phone's Bluetooth stack, not the Crow. If it isn't advertising,
+  /// the Crow is simply off / out of range — don't cry "stuck".
+  Future<void> _confirmStackWedge() async {
+    _confirmingWedge = true;
+    // Stop hammering with auto-reconnects while we check + guide the user.
+    _autoReconnectTimer?.cancel();
+    bool seen = false;
+    StreamSubscription<List<ScanResult>>? sub;
+    try {
+      sub = FlutterBluePlus.scanResults.listen((results) {
+        for (final r in results) {
+          final uuids = r.advertisementData.serviceUuids
+              .map((u) => u.toString().toLowerCase());
+          final nameHit = supportedDeviceNames.any((n) =>
+              r.device.name.toLowerCase().contains(n.toLowerCase()));
+          if (uuids.contains(evilCrowServiceUuid.toLowerCase()) ||
+              nameHit ||
+              (_knownDeviceId != null &&
+                  r.device.id.toString() == _knownDeviceId)) {
+            seen = true;
+          }
+        }
+      });
+      if (!FlutterBluePlus.isScanningNow) {
+        await FlutterBluePlus.startScan(timeout: const Duration(seconds: 4));
+      }
+      await Future.delayed(const Duration(seconds: 4));
+    } catch (_) {/* scanning itself may be affected by the wedge */} finally {
+      try {
+        await FlutterBluePlus.stopScan();
+      } catch (_) {}
+      await sub?.cancel();
+    }
+    if (!seen) {
+      _log('info',
+          'Connect failing but Crow not seen advertising — treating as off/out-of-range, not a BT-stack wedge');
+      _confirmingWedge = false;
+      return;
+    }
+    btStackWedged = true;
+    statusMessage = 'btStuck';
+    _log('error',
+        'Android BT-stack wedge confirmed: Crow is advertising but connect() times out — adapter cycle needed');
+    _notify('error',
+        'Bluetooth got stuck on the phone (the Crow is fine). Tap "Reset Bluetooth" to reconnect.');
+    notifyListeners();
+    _confirmingWedge = false;
+    // Try the free programmatic recovery first (works on older Android; on 13+
+    // it is a no-op and the UI guides the user to flip Bluetooth, after which the
+    // adapter-ON listener reconnects automatically).
+    recoverBluetoothStack();
+  }
+
+  /// Best-effort recovery of a wedged phone Bluetooth stack: cycle the adapter,
+  /// then reconnect. On Android 13+ an app cannot turn Bluetooth off (the OS
+  /// removed that), so this may be a no-op there — the UI's instructions + the
+  /// adapter-ON auto-reconnect are the real cure on modern phones. Safe to call
+  /// even when the real cause was the Crow being off (it just retries).
+  Future<void> recoverBluetoothStack() async {
+    if (_recoveringStack) return;
+    _recoveringStack = true;
+    statusMessage = 'btRecovering';
+    notifyListeners();
+    try {
+      try {
+        await FlutterBluePlus.turnOff(); // no-op on Android 13+
+        await Future.delayed(const Duration(seconds: 2));
+      } catch (_) {}
+      try {
+        await FlutterBluePlus.turnOn(timeout: 20);
+      } catch (_) {/* user declined, or already on */}
+      await Future.delayed(const Duration(milliseconds: 600));
+      if (FlutterBluePlus.adapterStateNow == BluetoothAdapterState.on &&
+          !isConnected &&
+          !_userInitiatedDisconnect) {
+        _consecutiveStackTimeouts = 0;
+        _autoReconnectAttempts = 0;
+        await quickConnect();
+      }
+    } finally {
+      _recoveringStack = false;
+      if (isConnected) btStackWedged = false;
+      notifyListeners();
     }
   }
 
@@ -895,6 +1047,10 @@ class BleProvider extends ChangeNotifier {
   /// Bounded + backed off so a powered-off Crow doesn't loop forever; the user can
   /// always tap Connect.
   void _scheduleAutoReconnect(BluetoothDevice device) {
+    // A confirmed phone-side BT-stack wedge isn't fixed by more connect retries;
+    // it needs an adapter cycle. Stop hammering and wait for the recovery path
+    // (user flips Bluetooth → adapter-ON listener reconnects).
+    if (btStackWedged) return;
     _autoReconnectTimer?.cancel();
     // During an intentional WiFi broadcast the Crow is gone for the whole session;
     // keep retrying until the window passes, ignoring the normal attempt cap.

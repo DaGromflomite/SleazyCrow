@@ -41,6 +41,12 @@ const char* BleAdapter::CHARACTERISTIC_UUID_RX = "6e400002-b5a3-f393-e0a9-e50e24
 // (Classic BT memory is still freed); core 3.2.x never releases it and has no such hook.
 extern "C" bool bleInUse(void) { return true; }
 
+// Authoritative controller advertising state (NimBLE host). The spam suite drives
+// advertising through the raw ble_gap_* API, so NimBLEAdvertising's cached m_advStarted
+// flag can be stale after a session — ble_gap_adv_active() reports what the controller is
+// REALLY doing. Used by the advertising self-heal watchdog below.
+extern "C" int ble_gap_adv_active(void);
+
 BleAdapter* BleAdapter::instance = nullptr;
 SemaphoreHandle_t BleAdapter::sendChunkMutex = nullptr;
 QueueHandle_t BleAdapter::inboundQueue = nullptr;
@@ -150,6 +156,63 @@ void BleAdapter::begin() {
     
     ESP_LOGI(TAG, "NimBLE Server started, waiting for connections...");
     ESP_LOGI(TAG, "Free heap after BLE init: %d bytes", ESP.getFreeHeap());
+}
+
+// BLE advertising self-heal watchdog. See the header for the contract. This is the
+// backstop that makes a reset-to-recover wedge impossible in the field: whatever path
+// leaves the control advert off (an ill-timed app drop during a spam session, a stale
+// raw-API advert state, even a half-dead host stack) is detected within a few seconds and
+// repaired — by a forced clean advertising restart first, and by a controlled reboot only
+// if that cannot bring the controller back.
+void BleAdapter::advWatchdogTask(void* /*arg*/) {
+    // Let the stack fully settle after boot before the first check (begin() + first
+    // advertise + any auto-reconnect all need to land first).
+    vTaskDelay(pdMS_TO_TICKS(8000));
+    const TickType_t period = pdMS_TO_TICKS(2500);
+    uint8_t fails = 0;
+    for (;;) {
+        vTaskDelay(period);
+
+        // States where NOT advertising is correct — never interfere:
+        //  - a WiFi SSID session has torn NimBLE down and reboots itself on teardown
+        //  - any BLE name / pop-up spam is actively driving the radio via the raw API
+        //  - a client is connected (single-connection peripheral: adv is off by design)
+        bool wifiSession = SpamModule::isRunning() && (SpamModule::mode() & SpamModule::MODE_WIFI);
+        if (wifiSession || BleSpamModule::isRunning() || SpamModule::isRunning()) { fails = 0; continue; }
+        NimBLEServer* srv = NimBLEDevice::getServer();
+        if (srv && srv->getConnectedCount() > 0) { fails = 0; continue; }
+
+        // Idle and unconnected: the control advert (service 6e400001 + name) MUST be on air
+        // or no app can ever find us to reconnect. Check the REAL controller state, not
+        // NimBLE's cached flag (which the raw-API spam path can leave stale).
+        if (ble_gap_adv_active()) { fails = 0; continue; }
+
+        // WEDGED. Force a clean rebuild + restart (same recipe as the disconnect restore:
+        // setScanResponse(true) flips m_advDataSet=false so start() rebuilds the real name +
+        // service fields instead of re-airing a stale raw spoof payload).
+        fails++;
+        ESP_LOGW(TAG, "adv watchdog: idle but controller NOT advertising (fail #%u) -> forcing restart", fails);
+        ble_gap_adv_stop();
+        NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
+        if (adv) {
+            adv->setScanResponse(true);
+            adv->start();
+        } else {
+            NimBLEDevice::startAdvertising();
+        }
+
+        // If several forced restarts in a row still leave the controller silent, the host
+        // stack itself is wedged (not just advertising) — a controlled reboot is the only
+        // guaranteed recovery. With no client connected this is INVISIBLE to the user: the
+        // device just comes back advertising a second later. Same proven self-heal the WiFi
+        // spam session uses on its own teardown.
+        if (fails >= 4) {
+            ESP_LOGE(TAG, "adv watchdog: advertising unrecoverable after %u attempts -> controlled reboot (self-heal)", fails);
+            Serial.flush();
+            vTaskDelay(pdMS_TO_TICKS(50));
+            esp_restart();  // does not return
+        }
+    }
 }
 
 void BleAdapter::notify(String type, std::string message) {

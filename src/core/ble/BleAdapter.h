@@ -40,6 +40,15 @@ public:
     // Get instance (public for FileCommands access)
     static BleAdapter* getInstance() { return instance; }
 
+    // BLE advertising self-heal watchdog (own task, Core 0). Periodically verifies the
+    // controller is ACTUALLY advertising whenever the device is idle (no client connected,
+    // no BLE/WiFi spam session running) and forces a clean restart if it is not —
+    // escalating to a controlled esp_restart() if advertising still cannot be recovered.
+    // This guarantees the companion app can ALWAYS reconnect without a physical reset, no
+    // matter what wedged the BLE stack (the spam suite drives advertising via the raw
+    // ble_gap_* API, which can leave the control advert off after an ill-timed drop).
+    static void advWatchdogTask(void* arg);
+
 private:
     // Server callbacks
     class ServerCallbacks : public NimBLEServerCallbacks {
