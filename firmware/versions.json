@@ -1,11 +1,16 @@
 {
-  "latest": "2.4.0-beta",
+  "latest": "2.4.1-beta",
   "versions": [
     {
-      "version": "2.4.0-beta",
+      "version": "2.4.1-beta",
       "manifest": "firmware/manifest.json",
-      "apk": "https://github.com/DaGromflomite/SleazyCrow/releases/download/v2.4.0-beta/SleazyCrow-v2.4.0-beta.apk",
+      "apk": "https://github.com/DaGromflomite/SleazyCrow/releases/download/v2.4.1-beta/SleazyCrow-v2.4.1-beta.apk",
       "latest": true
+    },
+    {
+      "version": "2.4.0-beta",
+      "manifest": "firmware/2.4.0-beta/manifest.json",
+      "apk": "https://github.com/DaGromflomite/SleazyCrow/releases/download/v2.4.0-beta/SleazyCrow-v2.4.0-beta.apk"
     },
     {
       "version": "2.3.5-beta",
