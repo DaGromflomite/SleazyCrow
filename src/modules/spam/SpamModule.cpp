@@ -17,6 +17,7 @@
 #include <esp_random.h>
 #if SPAM_ENABLE_WIFI
 #include <esp_wifi.h>
+#include <esp_event.h>           // esp_event_loop_create_default() — WiFi driver posts to it
 #include <esp_system.h>          // esp_restart() — clean session-end reboot
 #include "config.h"              // BUTTON1 (GPIO34, active LOW) for the early-stop press
 #endif
@@ -146,7 +147,33 @@ static int buildBeacon(uint8_t* buf, const char* ssid, uint8_t ch, const uint8_t
 // Bring WiFi up WITHOUT the Arduino WiFi class / esp_netif. We only inject beacons, so
 // no IP stack is needed; skipping netif removes the ~18 KB leak and lowers the footprint.
 static bool wifiRawUp(uint8_t ch) {
+    // CRITICAL: the ESP32 WiFi driver posts ALL its internal events (AP_START, etc.) to
+    // the DEFAULT esp_event loop. If that loop does not exist, every post fails with
+    // ESP_ERR_INVALID_STATE (259) — the serial floods "wifi: failed to post WiFi event"
+    // and the AP/beacon engine never advances to "started", so esp_wifi_80211_tx emits
+    // NOTHING even though esp_wifi_start() returns OK. The NimBLE-first boot path never
+    // creates this loop, so after the session's esp_restart() every subsequent WiFi
+    // broadcast transmitted zero beacons (the "worked once then never again" wedge).
+    // Create it here, idempotently: ESP_ERR_INVALID_STATE just means already created.
+    // netif is deliberately NOT initialised — raw beacon TX needs the event loop, not an
+    // IP stack (keeps the ~18 KB netif/LWIP leak out, per the comment above).
+    esp_err_t le = esp_event_loop_create_default();
+    if (le != ESP_OK && le != ESP_ERR_INVALID_STATE) return false;
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+    // DRAM is tight here (NimBLE was just torn down; internal/DMA-capable heap is
+    // fragmented). The default RX buffer counts need more DMA-capable internal RAM than
+    // is free, so esp_wifi_init() fails with "Expected to init N rx buffer, actual is M".
+    // This is a BEACON-ONLY INJECTOR: it never receives, so the RX path can be minimal.
+    // Shrink RX buffers to the floor and make TX dynamic so nothing large is reserved
+    // statically. AMPDU/AMSDU are RX/aggregation features we don't use.
+    cfg.static_rx_buf_num  = 4;    // default ~10: each is DMA-capable internal RAM
+    cfg.dynamic_rx_buf_num = 8;    // default 32
+    cfg.tx_buf_type        = 1;    // dynamic TX buffers (no static DMA reservation)
+    cfg.dynamic_tx_buf_num = 8;
+    cfg.ampdu_rx_enable    = 0;
+    cfg.ampdu_tx_enable    = 0;
+    cfg.amsdu_tx_enable    = 0;
+    cfg.nvs_enable         = 0;    // we use WIFI_STORAGE_RAM; no NVS needed
     if (esp_wifi_init(&cfg) != ESP_OK) return false;
     esp_wifi_set_storage(WIFI_STORAGE_RAM);
     wifi_config_t apc; memset(&apc, 0, sizeof(apc));

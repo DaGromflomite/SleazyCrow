@@ -8,6 +8,47 @@ Baseline: everything below is on top of the published **v1.2.0-beta** firmware +
 
 ---
 
+## WiFi SSID spam — fixed "works once then never transmits again" (zero beacons) (2026-12-12)
+
+**Problem (reported):** the WiFi SSID broadcast worked a single time, then stopped transmitting and
+would not resume — no matter the app being reset, the phone being reset, or the Crow being
+power-cycled. Reproduced end-to-end on a bench Crow (v2.4.1-beta) by driving the WiFi session
+**directly over USB-serial** (0xAA frame, phone entirely out of the loop) and watching for beacons.
+It is a **firmware** bug, not the app: the Crow transmitted nothing even with the app absent.
+
+**Two root causes in `SpamModule::wifiRawUp()` (both in the WiFi bring-up path):**
+
+1. **Missing default event loop.** The firmware called `esp_wifi_init()` but never called
+   `esp_event_loop_create_default()` anywhere. The ESP32 WiFi driver posts all its internal
+   events (AP_START, etc.) to that loop; with no loop, every post failed with
+   `ESP_ERR_INVALID_STATE` (259) — serial flooded `wifi: failed to post WiFi event=43 ret=259` —
+   and the AP/beacon engine never advanced to "started", so `esp_wifi_80211_tx` emitted **nothing**
+   even though `esp_wifi_start()` returned OK. "Worked once" = the one session where a default loop
+   still happened to exist; the session ends with `esp_restart()`, and on the NimBLE-first reboot no
+   default loop exists, so every subsequent session (and every power-cycle) transmitted zero beacons.
+
+2. **WiFi RX buffers wouldn't fit the post-NimBLE heap.** Once the event loop was added, bring-up got
+   further and hit `Expected to init 8 rx buffer, actual is 6` → `esp_wifi_init` failed (`0x3001`).
+   DRAM is tight right after the NimBLE teardown and the default RX buffer counts need more
+   DMA-capable internal RAM than is free. This is a **beacon-only injector** (never receives), so the
+   RX path is cut to the floor: `static_rx_buf_num=4`, `dynamic_rx_buf_num=8`, dynamic TX buffers,
+   AMPDU/AMSDU off, `nvs_enable=0` (we already use `WIFI_STORAGE_RAM`).
+
+**Fix (firmware only — `src/modules/spam/SpamModule.cpp`):** create the default event loop
+idempotently (treat `ESP_ERR_INVALID_STATE` as "already created") before `esp_wifi_init`, and shrink
+the WiFi init buffer config. netif is still **not** initialised (raw beacon TX needs the event loop,
+not an IP stack — keeps the ~18 KB netif/LWIP footprint out). RAM static unchanged at 106048 B.
+
+**Bench-verified (2026-12-12, bench Crow COM15):** after the fix, a WiFi session brings WiFi up with
+**no errors**, the firmware `wifiBeacons` counter climbs steadily at ~94 beacons/s for the full
+session, and this now succeeds on **every** session back-to-back (each after the prior session's
+`esp_restart`) — the "once only" wedge is gone. Session still self-ends with the clean `esp_restart`
+that restores BLE. (Detection note: `netsh` on a *connected* Windows adapter is a poor beacon
+detector — cached/slow scans vs. fast channel-hopping injection; a phone's scan is the real check,
+and the beacon frame format is unchanged from when it was last seen on a phone.)
+
+---
+
 ## nRF24 jammer — default strategy switched to packet flooding (clone-chip compatibility) (2026-12-02)
 
 **Problem (root cause of "jammer does nothing" complaints):** every jam mode defaulted to **CW
