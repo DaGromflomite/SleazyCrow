@@ -1,6 +1,17 @@
 {
   "firmware": [
     {
+      "version": "2.4.2",
+      "date": "2026-12-12",
+      "tag": "v2.4.2-beta",
+      "changes": [
+        {
+          "type": "fix",
+          "text": "Wi-Fi SSID broadcast now actually transmits. In the previous build the Wi-Fi network-name broadcast would run once and then quietly stop sending for the rest of that session (and after a reboot), so nearby phones and laptops saw no networks and the only fix was re-flashing over USB. The Crow's Wi-Fi radio now initialises correctly every time, so your SSIDs are broadcast reliably on every run, confirmed on a real phone. BLE device-name broadcast and everything else are unchanged."
+        }
+      ]
+    },
+    {
       "version": "2.4.1",
       "date": "2026-12-04",
       "tag": "v2.4.1-beta",
@@ -318,6 +329,17 @@
     }
   ],
   "app": [
+    {
+      "version": "2.4.2",
+      "date": "2026-12-12",
+      "tag": "v2.4.2-beta",
+      "changes": [
+        {
+          "type": "note",
+          "text": "No app changes in this release. 2.4.2 is a Crow firmware-only fix (reliable Wi-Fi SSID broadcast). Your app is already up to date — just connect and apply the Crow firmware update when the app offers it."
+        }
+      ]
+    },
     {
       "version": "2.4.1",
       "date": "2026-12-04",

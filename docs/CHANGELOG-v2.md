@@ -8,7 +8,7 @@ Baseline: everything below is on top of the published **v1.2.0-beta** firmware +
 
 ---
 
-## WiFi SSID spam — fixed "works once then never transmits again" (zero beacons) (2026-12-12)
+## WiFi SSID spam — fixed "works once then never transmits again" (zero beacons) (v2.4.2-beta, 2026-12-12)
 
 **Problem (reported):** the WiFi SSID broadcast worked a single time, then stopped transmitting and
 would not resume — no matter the app being reset, the phone being reset, or the Crow being
