@@ -48,6 +48,11 @@ DIST = ROOT / "dist"
 REPO_OWNER, REPO_NAME = "DaGromflomite", "SleazyCrow"
 FW_PREFIX, APK_PREFIX = "sleazycrow-fw-v", "SleazyCrow-v"
 
+# Flash-counter Worker base URL (Cloudflare). EMPTY = the counter on the flasher page is
+# fully disabled (no network calls, no display) — set it once the Worker in
+# tools/flash-counter-worker/ is deployed. Overridable with env SLEAZY_COUNTER_URL.
+COUNTER_URL = os.environ.get("SLEAZY_COUNTER_URL", "").rstrip("/")
+
 # Flash layout (must match partitions.csv / ESP32 bootloader offset)
 PARTS = [("bootloader.bin", 0x1000), ("partitions.bin", 0x8000),
          ("boot_app0.bin", 0xE000), ("firmware.bin", 0x10000)]
@@ -371,7 +376,8 @@ def cmd_package(args) -> None:
     apk_url = f"https://github.com/{REPO_OWNER}/{REPO_NAME}/releases/download/v{fw_str}/{apk_name}"
     for key, val in {"{{VERSION}}": fw_str, "{{FULL_BIN}}": full.name,
                      "{{APK}}": apk_name, "{{APK_URL}}": apk_url,
-                     "{{MD5_ROWS}}": table, "{{COMMIT}}": commit}.items():
+                     "{{MD5_ROWS}}": table, "{{COMMIT}}": commit,
+                     "{{COUNTER_URL}}": COUNTER_URL}.items():
         page = page.replace(key, val)
     if "{{" in page:
         die("unfilled {{placeholder}} left in web-flasher/index.html")

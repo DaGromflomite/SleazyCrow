@@ -142,6 +142,7 @@
         <span slot="not-allowed">Flashing needs a secure (https) page.</span>
       </esp-web-install-button>
     </div>
+    <p class="muted" id="flash-count-wrap" hidden>🔥 <span id="flash-count">0</span> flashes from this web flasher so far</p>
     <details id="downgrade" hidden class="downgrade">
       <summary>Need to go back? Install a previous version</summary>
       <p class="muted">Upgraded and want to roll back? Flash an earlier Sleazy Crow build here — same steps as
@@ -345,6 +346,46 @@ esptool --chip esp32 --baud 921600 write-flash 0x1000 bootloader.bin 0x8000 part
         document.getElementById('downgrade').hidden = false;
       })
       .catch(function () {});
+  })();
+</script>
+<script>
+  // Flash counter — PURELY ADDITIVE and FAILURE-ISOLATED. It must NEVER affect flashing.
+  // It only (a) reads a running total to display, and (b) fires one fire-and-forget beacon
+  // when an Install button is activated. Every call is wrapped so that if the endpoint is
+  // unset, blocked, slow or wrong, nothing here changes how the page or the flasher behaves.
+  // The click listener is passive and capture-phase: it observes the click, it does not
+  // touch esp-web-tools, the event, or the install flow. COUNTER_URL empty = fully disabled.
+  (function () {
+    var API = "{{COUNTER_URL}}";
+    if (!API) return;  // no endpoint configured: do absolutely nothing
+    function show(n) {
+      try {
+        if (typeof n !== "number") return;
+        var el = document.getElementById("flash-count");
+        var wrap = document.getElementById("flash-count-wrap");
+        if (el && wrap) { el.textContent = n.toLocaleString(); wrap.hidden = false; }
+      } catch (e) {}
+    }
+    try {
+      fetch(API + "/count", { cache: "no-store" })
+        .then(function (r) { return r && r.ok ? r.json() : null; })
+        .then(function (d) { if (d) show(d.count); })
+        .catch(function () {});
+    } catch (e) {}
+    var last = 0;
+    document.addEventListener("click", function (e) {
+      try {
+        var t = e.target;
+        if (!t || !t.closest || !t.closest("esp-web-install-button")) return;
+        var now = Date.now();
+        if (now - last < 2000) return;  // ignore accidental double-clicks
+        last = now;
+        fetch(API + "/flash", { method: "POST", keepalive: true })
+          .then(function (r) { return r && r.ok ? r.json() : null; })
+          .then(function (d) { if (d) show(d.count); })
+          .catch(function () {});
+      } catch (e) {}
+    }, true);
   })();
 </script>
 </body>

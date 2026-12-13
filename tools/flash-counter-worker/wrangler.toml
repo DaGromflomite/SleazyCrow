@@ -1,0 +1,10 @@
+name = "sleazy-flash-counter"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+# Single Workers KV namespace holding one key ("flashes").
+# Create it once, then paste the id below (see README.md):
+#   wrangler kv namespace create COUNTER
+[[kv_namespaces]]
+binding = "COUNTER"
+id = "PASTE_KV_NAMESPACE_ID_HERE"
