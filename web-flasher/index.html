@@ -354,10 +354,14 @@ esptool --chip esp32 --baud 921600 write-flash 0x1000 bootloader.bin 0x8000 part
   // when an Install button is activated. Every call is wrapped so that if the endpoint is
   // unset, blocked, slow or wrong, nothing here changes how the page or the flasher behaves.
   // The click listener is passive and capture-phase: it observes the click, it does not
-  // touch esp-web-tools, the event, or the install flow. COUNTER_URL empty = fully disabled.
+  // touch esp-web-tools, the event, or the install flow. Empty URLs = fully disabled.
   (function () {
-    var API = "{{COUNTER_URL}}";
-    if (!API) return;  // no endpoint configured: do absolutely nothing
+    var GET = "{{COUNTER_GET}}", HIT = "{{COUNTER_HIT}}";
+    if (!GET || !HIT) return;  // not configured: do absolutely nothing
+    function num(d) {
+      return d && typeof d.value === "number" ? d.value
+           : d && typeof d.count === "number" ? d.count : null;
+    }
     function show(n) {
       try {
         if (typeof n !== "number") return;
@@ -367,9 +371,9 @@ esptool --chip esp32 --baud 921600 write-flash 0x1000 bootloader.bin 0x8000 part
       } catch (e) {}
     }
     try {
-      fetch(API + "/count", { cache: "no-store" })
+      fetch(GET, { cache: "no-store" })
         .then(function (r) { return r && r.ok ? r.json() : null; })
-        .then(function (d) { if (d) show(d.count); })
+        .then(function (d) { show(num(d)); })
         .catch(function () {});
     } catch (e) {}
     var last = 0;
@@ -380,9 +384,9 @@ esptool --chip esp32 --baud 921600 write-flash 0x1000 bootloader.bin 0x8000 part
         var now = Date.now();
         if (now - last < 2000) return;  // ignore accidental double-clicks
         last = now;
-        fetch(API + "/flash", { method: "POST", keepalive: true })
+        fetch(HIT, { cache: "no-store", keepalive: true })
           .then(function (r) { return r && r.ok ? r.json() : null; })
-          .then(function (d) { if (d) show(d.count); })
+          .then(function (d) { show(num(d)); })
           .catch(function () {});
       } catch (e) {}
     }, true);

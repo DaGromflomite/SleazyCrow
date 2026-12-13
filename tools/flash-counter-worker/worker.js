@@ -1,9 +1,12 @@
 // Sleazy Crow flash counter — a tiny Cloudflare Worker.
 //
-// Two endpoints, both CORS-open (it is a public counter):
-//   GET  /count  -> { "count": N }                 read the running total
-//   POST /flash  -> { "count": N }                 add one, return the new total
-//   GET  /       -> { "count": N }                 same as /count (handy to eyeball)
+// A drop-in for the free Abacus counter the flasher uses by default: it answers the same URL
+// shapes, so switching the page to this Worker is just pointing COUNTER_BASE at it. Responses
+// carry BOTH {value} and {count} so either client works. All CORS-open (it is a public counter):
+//   read      GET  /get[/...]  or  /count  or  /   -> { "value": N, "count": N }
+//   increment GET/POST /hit[/...] or /flash         -> { "value": N, "count": N }
+// Any namespace/key path segments (e.g. /get/ns/key, Abacus-style) are accepted and ignored —
+// this Worker holds a single counter.
 //
 // Storage is a single key in a Workers KV namespace bound as COUNTER (see wrangler.toml).
 // KV is eventually consistent, so two flashes in the same instant could very occasionally
@@ -23,8 +26,8 @@ const CORS = {
   "Cache-Control": "no-store",
 };
 
-function json(count) {
-  return new Response(JSON.stringify({ count }), {
+function json(n) {
+  return new Response(JSON.stringify({ value: n, count: n }), {
     headers: { "Content-Type": "application/json", ...CORS },
   });
 }
@@ -34,22 +37,23 @@ export default {
     if (request.method === "OPTIONS") {
       return new Response(null, { headers: CORS });
     }
-    const url = new URL(request.url);
-    const path = url.pathname.replace(/\/+$/, "") || "/";
+    const path = new URL(request.url).pathname;
+    const isHit = /\/(hit|flash)(\/|$)/.test(path);
+    const isGet = /\/(get|count)(\/|$)/.test(path) || path === "/";
 
     try {
-      if (request.method === "POST" && path === "/flash") {
+      if (isHit) {
         const current = parseInt((await env.COUNTER.get(KEY)) || "0", 10) || 0;
         const next = current + 1;
         await env.COUNTER.put(KEY, String(next));
         return json(next);
       }
-      if (request.method === "GET" && (path === "/count" || path === "/")) {
+      if (isGet) {
         const current = parseInt((await env.COUNTER.get(KEY)) || "0", 10) || 0;
         return json(current);
       }
     } catch (e) {
-      // Never 500 in a way the page cares about; report 0 so the page just hides the number.
+      // Never fail in a way the page cares about; report 0 so the page just hides the number.
       return json(0);
     }
     return new Response("Not found", { status: 404, headers: CORS });

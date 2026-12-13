@@ -48,10 +48,16 @@ DIST = ROOT / "dist"
 REPO_OWNER, REPO_NAME = "DaGromflomite", "SleazyCrow"
 FW_PREFIX, APK_PREFIX = "sleazycrow-fw-v", "SleazyCrow-v"
 
-# Flash-counter Worker base URL (Cloudflare). EMPTY = the counter on the flasher page is
-# fully disabled (no network calls, no display) — set it once the Worker in
-# tools/flash-counter-worker/ is deployed. Overridable with env SLEAZY_COUNTER_URL.
-COUNTER_URL = os.environ.get("SLEAZY_COUNTER_URL", "").rstrip("/")
+# Flash-counter endpoints. Default backend is the Abacus free counter (no account); a
+# self-hosted Cloudflare Worker alternative is in tools/flash-counter-worker/. The page reads
+# the running total from GET and adds one via HIT when an Install button is activated. An EMPTY
+# base/namespace/key leaves the counter fully disabled (no network calls, no display).
+COUNTER_BASE = os.environ.get("SLEAZY_COUNTER_BASE", "https://abacus.jasoncameron.dev").rstrip("/")
+COUNTER_NS = os.environ.get("SLEAZY_COUNTER_NS", "sleazycrow-flasher-7c21ae")
+COUNTER_KEY = os.environ.get("SLEAZY_COUNTER_KEY", "flashes")
+_counter_ok = bool(COUNTER_BASE and COUNTER_NS and COUNTER_KEY)
+COUNTER_GET = f"{COUNTER_BASE}/get/{COUNTER_NS}/{COUNTER_KEY}" if _counter_ok else ""
+COUNTER_HIT = f"{COUNTER_BASE}/hit/{COUNTER_NS}/{COUNTER_KEY}" if _counter_ok else ""
 
 # Flash layout (must match partitions.csv / ESP32 bootloader offset)
 PARTS = [("bootloader.bin", 0x1000), ("partitions.bin", 0x8000),
@@ -377,7 +383,7 @@ def cmd_package(args) -> None:
     for key, val in {"{{VERSION}}": fw_str, "{{FULL_BIN}}": full.name,
                      "{{APK}}": apk_name, "{{APK_URL}}": apk_url,
                      "{{MD5_ROWS}}": table, "{{COMMIT}}": commit,
-                     "{{COUNTER_URL}}": COUNTER_URL}.items():
+                     "{{COUNTER_GET}}": COUNTER_GET, "{{COUNTER_HIT}}": COUNTER_HIT}.items():
         page = page.replace(key, val)
     if "{{" in page:
         die("unfilled {{placeholder}} left in web-flasher/index.html")

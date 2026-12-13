@@ -1,9 +1,18 @@
-# Sleazy Crow flash counter (Cloudflare Worker)
+# Sleazy Crow flash counter (Cloudflare Worker) — OPTIONAL self-hosted backend
 
 A tiny public counter for "how many times the firmware has been flashed from the web flasher."
 It is a **separate service** — it cannot affect the flasher. The flasher only ever makes a
 fire-and-forget `fetch()` to it, wrapped so that if this service is down, slow, or never
 deployed, flashing behaves exactly as before.
+
+> **The live flasher currently uses the free [Abacus](https://abacus.jasoncameron.dev) counter**
+> (no account needed), configured in `tools/sleazy.py` (`COUNTER_BASE`/`COUNTER_NS`/`COUNTER_KEY`,
+> or env `SLEAZY_COUNTER_BASE`/`_NS`/`_KEY`). This Worker is here if you'd rather own the backend
+> on your Cloudflare account. To switch to it: deploy it (below), then set
+> `SLEAZY_COUNTER_BASE=https://<your-worker>.workers.dev`, `SLEAZY_COUNTER_NS` and `_KEY` to any
+> values (the Worker ignores ns/key — its paths are `/get` and `/count` style), **or** just change
+> the two URLs the page reads. The page already accepts both `{value}` (Abacus) and `{count}`
+> (this Worker) response shapes. Then re-render/redeploy the flasher page.
 
 ## What it counts
 
